@@ -52,16 +52,24 @@ not configured unless `AUTH_DISABLED=1`. Frontend: `src/lib/api.js` (`apiFetch`,
 | `DATA_PROVIDER`     | yes      | `yfinance` (default) or `alpaca`             |
 | `ALPACA_API_KEY`    | no       | Required for real-time stream + Alpaca REST  |
 | `ALPACA_SECRET_KEY` | no       | Required for real-time stream + Alpaca REST  |
-| `ALPACA_BASE_URL`   | no       | Default: `https://paper-api.alpaca.markets`  |
+| `ALPACA_BASE_URL`   | no       | Unused (kept for future)                     |
 | `ALPACA_FEED`       | no       | `iex` (default, free plan) or `sip`          |
+| `ENABLE_STREAM`     | no       | `1` (default) or `0` to disable live streams |
 | `FLASK_PORT`        | no       | Default: `5000`                              |
+| `FLASK_HOST`        | no       | Default: `127.0.0.1`                         |
+| `FLASK_DEBUG`       | no       | `0` (default) or `1`                         |
+| `CORS_ORIGINS`      | no       | Comma-separated extra allowed origins        |
+| `TRUST_PROXY`       | no       | `1` behind reverse proxy (ProxyFix)          |
+| `STATIC_DIR`        | no       | Built React app path (`frontend/dist`)       |
+| `COOKIE_SECURE`     | no       | `1` (prod HTTPS) or `0` (local HTTP)         |
+| `TOKEN_VERSION`     | no       | Increment to revoke all active JWT sessions  |
 | `RL_SIGNALS_DIR`    | no       | Override path to RL signals JSON directory   |
 | `AUTH_DISABLED`     | dev      | `1` = skip auth (local only)                 |
 | `JWT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ALLOWED_USERS`, `PUBLIC_URL` | prod | Auth gate config — see `.env.example` |
 
 Live WebSocket streams only start if `ALPACA_API_KEY` is set and non-placeholder, and Alpaca accepts the
 keys (checked once at startup). Two channels run in `ws/stream.py`: `stocks` (StockDataStream, pinned SPY) and
-`crypto` (CryptoDataStream, 24/7, pinned BTC-USD); `subscribe(symbol)` routes by `markets.is_crypto`. Status is
+`crypto` (CryptoDataStream, 24/7, pinned BTC-USD); `subscribe(symbol)` routes by `markets.market_of`. Status is
 per market: `stream` in `/api/health` is `{stocks, crypto}`, and the `stream_status` event is
 `{market, status}` (broadcast on change, and one per market sent to each client on `subscribe`).
 `useWebSocket(symbol, market)` returns the current market's as `streamStatus`; `StreamBadge` shows LIVE only for
@@ -106,7 +114,7 @@ Vite proxies `/api` and `/socket.io` to `localhost:5000` in dev — no CORS wran
 - **Warm-up**: `get_chart` fetches `WARMUP_BARS` (250) extra bars, computes everything, then `engine.tail(limit)`
   — long indicators (SMA 200, EMA 55, regime) are valid from the first visible bar.
 - **Scorecard**: `payload["stats"]` = `{COMBO: {horizon, base_up, buy, sell}}` from
-  `indicators/custom/signal_stats.py` (`HORIZON_BARS` = 10): per side `n`, `open`, `hit`, `median_move_pct`,
+  `indicators/custom/signal_stats.py` (`HORIZON_BARS` = 10 in `backend/app.py`, passed as `horizon`): per side `n`, `open`, `hit`, `median_move_pct`,
   `median_mae_atr`, scored on the displayed window. It is the **only** module that reads future bars, and only
   to score existing markers. `SignalScorecard.jsx` shows it (hidden with SIGNALS off; collapse in `tv.scorecard`).
 - `useChartData(…, enabled)` waits for `/api/presets` so the first load fetches once.
@@ -162,7 +170,7 @@ Optionally expose in `frontend/src/components/IndicatorPanel.jsx` by appending t
 ### RL Signal Integration
 
 `/api/signals/<symbol>` reads pre-exported JSON from a sibling repo directory. Lookup
-order (`backend/app.py:135-142`):
+order (in `get_rl_signals`):
 1. `RL_SIGNALS_DIR` env var, if set
 2. `../../agentic-dev/reinforcement-learning-stocks/data/dashboard_signals/<symbol>_signals.json`
 3. `../../agentic-development/reinforcement-learning-stocks/data/dashboard_signals/<symbol>_signals.json`

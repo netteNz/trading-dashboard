@@ -7,7 +7,7 @@ Self-hosted trading dashboard. Unlimited indicators, custom indicator engine, li
 ## STACK
 
 - Frontend: React 18 + Vite + Lightweight Charts v4 — `frontend/`
-- Backend: Flask + Flask-SocketIO + eventlet — `backend/`
+- Backend: Flask + Flask-SocketIO (`async_mode="threading"`) — `backend/`
 - Indicators: pandas-ta + custom modules — `backend/indicators/custom/`
 - Data: yfinance (default, no keys) · Alpaca (real-time, requires keys)
 - Streaming: Alpaca WebSocket → Flask-SocketIO → React useWebSocket hook
@@ -42,9 +42,17 @@ File: `backend/.env`
 | `DATA_PROVIDER`     | yes      | `yfinance`                          | set `alpaca` for real-time        |
 | `ALPACA_API_KEY`    | no       | —                                   | required if DATA_PROVIDER=alpaca  |
 | `ALPACA_SECRET_KEY` | no       | —                                   | required if DATA_PROVIDER=alpaca  |
-| `ALPACA_BASE_URL`   | no       | `https://paper-api.alpaca.markets`  |                                   |
-| `FLASK_ENV`         | no       | `development`                       |                                   |
+| `ALPACA_FEED`       | no       | `iex`                               | `iex` (free) or `sip`             |
+| `ENABLE_STREAM`     | no       | `1`                                 | `0` disables live Alpaca streams  |
+| `ALPACA_BASE_URL`   | no       | —                                   | unused, kept for future           |
 | `FLASK_PORT`        | no       | `5000`                              |                                   |
+| `RL_SIGNALS_DIR`    | no       | —                                   | override RL signals directory     |
+| `AUTH_DISABLED`     | dev      | `0`                                 | `1` skips OAuth/JWT locally only  |
+| `JWT_SECRET`        | prod     | —                                   | HS256 signing secret (≥ 32 chars) |
+| `GITHUB_CLIENT_ID`  | prod     | —                                   | GitHub OAuth app client ID        |
+| `GITHUB_CLIENT_SECRET` | prod  | —                                   | GitHub OAuth app client secret    |
+| `ALLOWED_USERS`     | prod     | —                                   | comma-separated GitHub logins     |
+| `PUBLIC_URL`        | prod     | —                                   | public origin URL for OAuth       |
 
 ---
 
@@ -77,9 +85,10 @@ app-issued JWT cookies (`backend/auth.py`). For local work set `AUTH_DISABLED=1`
 
 | Method | Route                    | Params                                                                  | Returns                        |
 |--------|--------------------------|---------------------------------------------------------------------------|--------------------------------|
-| GET    | `/api/health`            | — (public)                                                              | `{ status, provider, stream }` |
-| GET    | `/api/chart/:symbol`     | `tf` (default `1Day`), `limit` (default `500`, max `5000`), `preset`, `indicators` | `{ candles[], indicators[], warnings[] }` |
-| GET    | `/api/presets`           | —                                                                       | `{ name, label, desc, kind, tf, indicators[] }[]` |
+| GET    | `/api/health`            | — (public)                                                              | `{ status, provider, stream: { stocks, crypto } }` |
+| GET    | `/api/markets`           | —                                                                       | `{ stocks, crypto }` market metadata & watchlists |
+| GET    | `/api/chart/:symbol`     | `tf` (default `1Day`), `limit` (default `500`, max `5000`), `preset`, `indicators` | `{ candles[], indicators[], stats{}, warnings[] }` |
+| GET    | `/api/presets`           | —                                                                       | `{ name, label, desc, kind, tf, markets[], indicators[] }[]` |
 | GET    | `/api/presets/:name`     | —                                                                       | indicator list, or 404         |
 | GET    | `/api/indicators`        | —                                                                       | `{ standard[], custom[] }`     |
 | GET    | `/api/search?q=`         | `q`                                                                     | `{ symbol, name, exchange }[]` |
@@ -88,7 +97,7 @@ app-issued JWT cookies (`backend/auth.py`). For local work set `AUTH_DISABLED=1`
 `tf` values: `1Min` `5Min` `15Min` `30Min` `1Hour` `1Day` `1Week`
 
 `preset` values: core `trend` `momentum` `scalp` `full`; combos `ttp` `tsf` `ksqz` `bbrsi` `osc` `tmt` `wvs`
-`vrb` `mburst` `vcs` `regime`. Combo presets include a `sig` entry that draws BUY/SELL confluence markers
+`vrb` `mburst` `vcs` `regime` `rdiv`; crypto-only `bmsb` `cpb` `uvb` (`markets` tag filters by market). Combo presets include a `sig` entry that draws BUY/SELL confluence markers
 (rules in `backend/indicators/custom/combo_signals.py`; the toolbar's SIGNALS toggle hides them).
 
 ### Socket.IO events
@@ -98,12 +107,14 @@ app-issued JWT cookies (`backend/auth.py`). For local work set `AUTH_DISABLED=1`
 | client→server | `subscribe`   | `{ symbol }`    | joins the symbol's room, starts the feed |
 | client→server | `unsubscribe` | `{ symbol }`    | leaves the room                         |
 | server→client | `tick`        | OHLCV bar dict  | emitted to the symbol's room            |
+| server→client | `stream_status` | `{ market, status }` | sent on subscribe and on status change |
+| server→client | `auth_expired` | `{}`           | emitted when JWT expires mid-session    |
 
 `indicators` param: JSON array — `[{"fn":"ema","kwargs":{"length":20}}]`
 
 Candle object shape: `{ time: unix_seconds, open, high, low, close, volume, ...indicator_keys }`
 
-Indicator meta shape: `{ key, type: "line"|"histogram", pane: int, color: hex, label, lineStyle?, levels? }`
+Indicator meta shape: `{ key, type: "line"|"histogram"|"scatter", pane: int, color: hex, label, lineStyle?, levels?, colorMap? }`
 
 ---
 
@@ -128,11 +139,12 @@ def <name>(df: pd.DataFrame, period: int = 14) -> pd.DataFrame:
 from indicators.custom.<name> import <name>
 
 def add_<name>(self, period: int = 14) -> "IndicatorEngine":
+    sfx = self._suffix("<COL_KEY>")
     result = <name>(self.df, period=period)
-    self.df = pd.concat([self.df, result], axis=1)
+    self._concat(result, sfx)
     self._indicator_meta.append({
-        "key":   "<COL_KEY>",
-        "type":  "line",          # or "histogram"
+        "key":   "<COL_KEY>" + sfx,
+        "type":  "line",          # or "histogram" | "scatter"
         "pane":  1,               # 0 = main chart overlay, 1+ = sub-pane
         "color": "#hex",
         "label": "Display Name",
@@ -140,7 +152,7 @@ def add_<name>(self, period: int = 14) -> "IndicatorEngine":
     return self
 ```
 
-**3. Wire** in `backend/app.py` inside `_build_engine()`:
+**3. Wire** in `INDICATORS` in `backend/app.py`:
 
 ```python
 "<shortname>": ("add_<name>", {"<kwarg>": (int, 1, 500)}),
@@ -158,12 +170,13 @@ Then expose in `frontend/src/components/IndicatorPanel.jsx` by appending to `AVA
 
 ```
 GET /api/chart/:symbol
-  → DataSource.get_bars()        # yfinance or Alpaca REST
-  → IndicatorEngine(df)          # loads OHLCV
-      .add_*()                   # mutates self.df + appends to _indicator_meta
-  → engine.serialize()           # { candles[], indicators[] }
-  → useChartData()               # React fetch hook
-  → TradingChart.jsx             # pane 0 = main chart, pane 1+ = sub-charts
+  → DataSource.get_bars(limit + WARMUP_BARS)  # yfinance or Alpaca REST (in-memory bar cache)
+  → IndicatorEngine(df)                       # loads OHLCV
+      .add_*()                                # mutates self.df + appends to _indicator_meta
+  → engine.signal_stats(horizon, last=limit)  # combo scorecard before trimming
+  → engine.tail(limit).serialize()            # { candles[], indicators[], stats{}, warnings[] }
+  → useChartData()                            # React fetch hook
+  → TradingChart.jsx                          # pane 0 = main chart, pane 1+ = sub-charts
 
 Live tick:
   Alpaca WS → ws/stream.py → socketio.emit("tick") → useWebSocket() → TradingChart update

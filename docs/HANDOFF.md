@@ -13,14 +13,14 @@ git pull
 cd backend && python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 cp .env.example .env          # .env is gitignored; set AUTH_DISABLED=1 for local dev
-python -m pytest tests -q     # expect 42 passed
+python -m pytest tests -q     # all tests pass
 python app.py                 # :5000
 
 cd ../frontend && npm ci && npm run dev   # :3000
 ```
 
 - RL signals resolve from `../../agentic-dev/reinforcement-learning-stocks/data/dashboard_signals`
-  on macOS (candidate 1 in `backend/app.py` `get_signals`). Otherwise set `RL_SIGNALS_DIR`.
+  on macOS (candidate 1 in `backend/app.py` `get_rl_signals`). Otherwise set `RL_SIGNALS_DIR`.
 - The live stream needs real Alpaca keys and market hours. Without them, `/api/health` reports
   `stream: disabled` and the badge shows DELAYED; that is expected. With valid keys outside market
   hours it shows MARKET CLOSED (status stays `starting` until the first bar).
@@ -32,10 +32,10 @@ cd ../frontend && npm ci && npm run dev   # :3000
 - **RL signals**: one fetch per symbol (`useRLSignals`); `ExitControls` and `RLAgentMetrics` are prop-driven.
 - **Stream badge**: `stream_status` is sent on `subscribe`; `StreamBadge` shows LIVE only for `live`.
 - **New indicators**: `adx`, `kc`, `mfi`, `obv`, `cmf`, `mrd` (market regime, per-bar colours via `colorMap`).
-- **Combos**: `ttp tsf ksqz bbrsi osc tmt wvs vrb mburst vcs regime`. All but `regime` include a `sig`
-  entry with BUY/SELL markers (`backend/indicators/custom/combo_signals.py`), hidden by the SIGNALS toggle.
-- Deliberately skipped: Divergence Scanner (needs future pivots, would repaint), Opening Range Break
-  (session state), Adaptive RSI.
+- **Combos**: `ttp tsf ksqz bbrsi osc tmt wvs vrb mburst vcs regime rdiv`, plus crypto-only `bmsb cpb uvb`.
+  All but `regime` include a `sig` entry with BUY/SELL markers (`backend/indicators/custom/combo_signals.py`),
+  hidden by the SIGNALS toggle (`rdiv` marks confirmed pivots 3 bars after the swing so it does not repaint).
+- Deliberately skipped: Opening Range Break (session state), Adaptive RSI.
 - **Sub-panes**: resizable (drag the top edge) and hideable (eye icon); layout persists in localStorage.
 - **Badge**: MARKET CLOSED outside regular hours instead of a misleading CONNECTING.
 
@@ -48,7 +48,7 @@ cd ../frontend && npm ci && npm run dev   # :3000
 | `71bf65f` | Docs: CLAUDE.md, README, ARCHITECTURE, combo-builder skill, this handoff |
 | `e71008a` | Resizable/hideable sub-panes; MARKET CLOSED badge |
 
-Verified: 42 backend tests pass, `npm run build` clean, every preset builds without warnings on real
+Verified: backend tests pass, `npm run build` clean, every preset builds without warnings on real
 yfinance data (QQQ 1D and 5Min), and the browser checks from the Phase C list (all presets listed,
 highlight clears on edit, one `/api/signals` per symbol change, no LIVE without bars, toggle keeps zoom,
 pane layout survives a symbol change).
@@ -59,7 +59,9 @@ change); it is now sent on `subscribe`.
 Later the same session, on `main`:
 - `1fc3e80` CI actions moved to their Node 24 majors (checkout v7, setup-python v7, setup-buildx v4,
   login v4, build-push v7). Run green, Node 20 warning gone.
-- Yahoo fetch sized to the bar limit (`yf_lookback()` in `backend/data/source.py`, test added; 43 tests).
+- Yahoo fetch sized to the bar limit (`yf_lookback()` in `backend/data/source.py`, test added).
+- `a0411d8` (`crypto-markets-scorecard`): stocks/crypto markets, in-memory bar cache, indicator warm-up, signal scorecard, `rdiv` + crypto combos `bmsb cpb uvb`.
+- Cleanup: Socket.IO same-origin callable (A1), warnings strip (A2), `IndicatorPanel` min-2 params (A3), `surface-5` → `surface-4` (A4), `backend/Dockerfile` Python 3.13 (A5), Alpaca lookback widening (A6), unknown preset warning (A7), `get_rl_signals` validation & path-leak fix (A8), docs/skill sync, `FINDINGS.md` folded into `WIRING_TODO.md`.
 
 ## Findings for next session (from running the production container locally)
 
@@ -67,15 +69,9 @@ Local container: Docker Desktop's CLI is at `C:\Program Files\Docker\Docker\reso
 user PATH). `docker build -t tradeview:local . && docker run -d --name tradeview-local -p 8000:8000
 --env-file backend/.env -e AUTH_DISABLED=1 tradeview:local` → http://localhost:8000.
 
-1. **Bug, not fixed: Socket.IO rejects the container's own origin.** The log shows
-   `http://localhost:8000 is not an accepted origin`. `cors_allowed_origins` is an explicit list
-   (`CORS_ORIGINS` default = the Vite dev origins, plus `PUBLIC_URL`), and with a list python-engineio does
-   **not** add the request's own origin (`engineio/base_server.py` `_cors_allowed_origins`). So a local
-   container run without `PUBLIC_URL` gets no live ticks / stream badge and the client retries forever.
-   Azure is fine (PUBLIC_URL set) and the Vite dev server is fine (`localhost:3000` is listed).
-   Fix: pass a callable `(origin, environ)` that allows the allow-list **or** `scheme://host` of the request
-   (honouring `X-Forwarded-Proto/Host`, which ProxyFix already trusts behind ACA). Add a test with
-   `socketio.test_client` sending a same-origin `Origin` header. Quick workaround: `-e PUBLIC_URL=http://localhost:8000`.
+1. **Fixed: Socket.IO rejects the container's own origin.** `_allow_socket_origin(origin, environ)` in
+   `backend/app.py` now accepts no-origin requests, `ALLOWED_ORIGINS`, and the request's own `scheme://host`.
+   Covered by `test_socket_same_origin_allowed_and_cross_origin_rejected` in `backend/tests/test_app.py`.
 2. **Ticker switch latency.** Measured: server ~0.3–0.6 s for a ticker not fetched recently (almost all
    Yahoo), ~70 ms when Yahoo answers from its side quickly; browser render is negligible (no long tasks).
    - Occasional multi-second spikes (5 s, one 15 s) are Yahoo; nothing in our code.

@@ -72,9 +72,17 @@ Read `references/implementation.md` for exact file touch-points per combo type.
 ### Composite / Novel
 | Combo | Key Signals | Best TF | Preset key |
 |-------|------------|---------|------------|
-| **Market Regime Detector** | ADX + VIX proxy (ATR%) + RSI zone | 1D | `mrd` |
+| **Market Regime Detector** | ADX + VIX proxy (ATR%) + RSI zone | 1D | `regime` |
+| **RSI Divergence (non-repainting)** | Lower low + higher RSI low (mirror), confirmed 3 bars post-swing | 1H, 1D | `rdiv` |
 | **Divergence Scanner** | RSI divergence + MACD divergence + OBV divergence | 1H, 1D | `divs` |
 | **Adaptive Momentum** | Dynamic RSI (variable period via ATR) + EMA cross | 1H | `admo` |
+
+### Crypto-Only (`markets: ["crypto"]`)
+| Combo | Key Signals | Best TF | Preset key |
+|-------|------------|---------|------------|
+| **Bull Market Support Band** | Close reclaims / loses SMA 20 + EMA 21 band | 1W, 1D | `bmsb` |
+| **Crypto Trend Pullback** | EMA 21/55 trend, RSI reclaims 40 (loses 60) | 1H, 1D | `cpb` |
+| **UTC VWAP Breakout** | Break of UTC-day VWAP band, ADX > 20, ATR rising | 5Min, 15Min | `uvb` |
 
 ---
 
@@ -145,20 +153,18 @@ entrypoint. Discuss with user before implementing.
 
 ---
 
+## Implemented Custom Indicators (in codebase)
+
+- `adx` (ADX/DMI), `kc` (Keltner Channel), `mfi` (Money Flow Index), `obv` (OBV), `cmf` (Chaikin Money Flow), `mrd` (Market Regime Detector), `sig` (combo confluence markers, including confirmed non-repainting `rdiv`).
+
 ## Proposed New Custom Indicators (not yet in codebase)
 
 These are greenfield — full specs in `references/combos.md`:
 
 | Name | fn key | Type | Complexity |
 |------|--------|------|-----------|
-| ADX Strength | `adx` | pandas-ta wrapper | Low |
-| Money Flow Index | `mfi` | pandas-ta wrapper | Low |
-| OBV Trend | `obv` | pandas-ta wrapper | Low |
-| Keltner Channel | `kc` | pandas-ta wrapper | Low |
-| RSI Divergence | `rdiv` | Custom signal | Medium |
 | Adaptive RSI | `arsi` | Custom math | Medium |
 | Opening Range Break | `orb` | Session-aware | High |
-| Market Regime | `mrd` | Multi-input composite | High |
 | Volume Delta Proxy | `vdelta` | Custom math | Medium |
 
 ---

@@ -373,3 +373,31 @@ here because it's a single pass. Document in code comments.
 **Type B — new custom indicator.**  
 **Best TF:** 1H  
 **Warm-up:** 50 bars (ATR normalisation window)
+
+---
+
+### RSI Divergence (`rdiv`) — Implemented
+**Hypothesis:** Price making a lower low while RSI makes a higher low (and bearish mirror) marks momentum exhaustion. Confirmed 3 bars after the pivot so markers never repaint.
+**Indicators:** RSI 14 + `sig` (`combo="rdiv"`).
+**Best TF:** 1H, 1D · **Markets:** stocks, crypto.
+
+---
+
+## CRYPTO-ONLY (`markets: ["crypto"]`)
+
+Volume-spike combos stay stocks-only because single-venue Alpaca crypto volume is thin.
+
+### Bull Market Support Band (`bmsb`) — Implemented
+**Hypothesis:** Reclaiming or losing the weekly/daily SMA 20 + EMA 21 support band signals macro crypto trend shifts.
+**Indicators:** SMA 20 + EMA 21 + `sig` (`combo="bmsb"`).
+**Best TF:** 1W, 1D · **Markets:** crypto.
+
+### Crypto Trend Pullback (`cpb`) — Implemented
+**Hypothesis:** Buying pullbacks in an EMA 21/55 uptrend when RSI reclaims 40 (and mirror at 60 in downtrends).
+**Indicators:** EMA 21/55 + RSI 14 + `sig` (`combo="cpb"`).
+**Best TF:** 1H, 1D · **Markets:** crypto.
+
+### UTC VWAP Breakout (`uvb`) — Implemented
+**Hypothesis:** Break of the UTC-day anchored VWAP band with ADX > 20 and rising ATR captures 24/7 intraday crypto breakouts.
+**Indicators:** VWAP (UTC anchor) + ADX 14 + ATR 14 + `sig` (`combo="uvb"`).
+**Best TF:** 5Min, 15Min · **Markets:** crypto.

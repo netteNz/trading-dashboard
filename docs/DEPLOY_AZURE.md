@@ -150,7 +150,7 @@ az containerapp update -n ca-tradeview -g rg-tradeview --image ghcr.io/nettenz/t
 | 503 `auth not configured` | `JWT_SECRET` (≥32 chars), `GITHUB_CLIENT_ID/SECRET`, `ALLOWED_USERS` all set? Log stream shows which are missing at startup. |
 | GitHub says redirect_uri mismatch | OAuth app callback must be exactly `https://<fqdn>/auth/callback`, and `PUBLIC_URL=https://<fqdn>`. |
 | First load takes ~10–20 s | Cold start from zero replicas — expected. |
-| Live badge never appears | `/api/health` → `stream` field: `unauthorized` = bad Alpaca keys, `disabled` = no keys. |
+| Live badge never appears | `/api/health` → `stream` field (`{stocks, crypto}`): `unauthorized` = bad Alpaca keys, `disabled` = no keys, `starting` = connected waiting for first bar. |
 | Image pull fails | Private repo needs the `read:packages` PAT in `--registry-password`. |
 
 RL signals aren't deployed yet (`/api/signals` returns 404 in the cloud and the panel stays hidden).

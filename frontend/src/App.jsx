@@ -37,6 +37,7 @@ export default function App() {
   const [showSignals, setShowSignals] = useState(readShowSignals);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rlMetricsCollapsed, setRlMetricsCollapsed] = useState(false);
+  const [dismissedWarningsKey, setDismissedWarningsKey] = useState("");
   const { user, logout } = useAuth();
 
 
@@ -106,6 +107,9 @@ export default function App() {
 
   const { data, loading, error, refetch } = useChartData(symbol, timeframe, indicators, presetsReady);
   const { lastTick, streamStatus }        = useWebSocket(symbol, market);
+  const warnings = data?.warnings?.length ? data.warnings : null;
+  const warningsKey = warnings ? JSON.stringify(warnings) : "";
+  const showWarnings = !!warnings && warningsKey !== dismissedWarningsKey;
 
   // Latest OHLCV from the last candle
   const latestCandle = useMemo(() => {
@@ -229,6 +233,24 @@ export default function App() {
                   Retry
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* Dismissible backend warnings (unknown preset, rejected indicator params, etc.) */}
+          {showWarnings && (
+            <div className="relative z-20 flex items-start gap-2 px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/30 text-[11px] font-mono text-amber-300">
+              <div className="flex-1 flex flex-wrap gap-x-4 gap-y-0.5">
+                {warnings.map((w, i) => (
+                  <span key={i}>⚠ {w}</span>
+                ))}
+              </div>
+              <button
+                onClick={() => setDismissedWarningsKey(warningsKey)}
+                title="Dismiss warnings"
+                className="text-amber-300/80 hover:text-amber-100 shrink-0 px-1"
+              >
+                ✕
+              </button>
             </div>
           )}
 

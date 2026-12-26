@@ -135,3 +135,45 @@ def test_yf_lookback_fits_limit_and_yahoo_caps():
     for tf, cap in MAX_LOOKBACK_YF.items():
         assert yf_lookback(tf, 5000) <= cap, tf
     assert yf_lookback("1Min", 500) == timedelta(days=7)
+
+
+# ── Hardening: A1 (Socket.IO origin), A7 (unknown preset), A8 (symbol validation) ──
+
+def test_socket_same_origin_allowed_and_cross_origin_rejected(client, monkeypatch):
+    import ws.stream as stream
+    monkeypatch.setattr(stream, "subscribe", lambda symbol: None)
+    monkeypatch.setattr(stream, "unsubscribe", lambda symbol: None)
+
+    sio = app_module.socketio.test_client(
+        app_module.app,
+        flask_test_client=client,
+        headers={"Origin": "http://localhost"},
+    )
+    assert sio.is_connected()
+    sio.disconnect()
+
+    env = {"wsgi.url_scheme": "http", "HTTP_HOST": "localhost:8000"}
+    assert app_module._allow_socket_origin("http://localhost:8000", env) is True
+    assert app_module._allow_socket_origin("https://evil.example", env) is False
+    assert app_module._allow_socket_origin(None, env) is True
+
+
+def test_unknown_preset_warns(client):
+    res = client.get("/api/chart/SPY?preset=nope")
+    body = res.get_json()
+    assert res.status_code == 200
+    assert any("unknown preset" in w for w in body["warnings"])
+
+
+@pytest.mark.parametrize("bad", ["..%5C..%5Cx", "c:%5Cx", "BAD SYMBOL", "A" * 13])
+def test_rl_signals_rejects_invalid_symbol(client, bad):
+    res = client.get(f"/api/signals/{bad}")
+    assert res.status_code == 400
+
+
+def test_rl_signals_404_hides_checked_paths(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("RL_SIGNALS_DIR", str(tmp_path))
+    res = client.get("/api/signals/NOSUCHTICKER")
+    body = res.get_json()
+    assert res.status_code == 404
+    assert "checked_paths" not in body

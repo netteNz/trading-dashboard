@@ -16,7 +16,7 @@ export default function ExitControls({ enabled, onToggle, loading, unavailable }
         className={`px-3 py-1 text-[11px] font-mono font-bold rounded border transition-all duration-200 ${
           enabled
             ? "bg-accent-cyan/10 border-accent-cyan text-accent-cyan shadow-[0_0_8px_rgba(0,255,255,0.2)]"
-            : "bg-surface-3 border-surface-4 text-surface-4 hover:text-surface-5 hover:border-surface-5"
+            : "bg-surface-3 border-surface-4 text-surface-4 hover:text-white hover:border-surface-4"
         }`}
       >
         {loading ? <span className="animate-pulse">LOAD</span> : enabled ? "ON" : "OFF"}

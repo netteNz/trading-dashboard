@@ -3,16 +3,17 @@ import { hasInstance as listHas, sameInstance } from "../lib/indicators";
 
 // ── Static config ─────────────────────────────────────────────────────────────
 
+// Source of truth for param minimums is INDICATORS in backend/app.py.
 const AVAILABLE = [
   { fn: "ema",    label: "EMA",               params: [{ key: "length", label: "Period", default: 20 }] },
   { fn: "sma",    label: "SMA",               params: [{ key: "length", label: "Period", default: 20 }] },
   { fn: "bbands", label: "Bollinger Bands",   params: [] },
-  { fn: "rsi",    label: "RSI",               params: [{ key: "length", label: "Period", default: 14 }] },
+  { fn: "rsi",    label: "RSI",               params: [{ key: "length", label: "Period", default: 14, min: 2 }] },
   { fn: "macd",   label: "MACD",              params: [] },
   { fn: "atr",    label: "ATR",               params: [{ key: "length", label: "Period", default: 14 }] },
   { fn: "stoch",  label: "Stochastic",        params: [] },
   { fn: "vwap",   label: "VWAP Band",         params: [{ key: "std_mult", label: "Std ×", default: 2, int: false }] },
-  { fn: "mom",    label: "Mom Oscillator",    params: [{ key: "period",  label: "Period", default: 14 }] },
+  { fn: "mom",    label: "Mom Oscillator",    params: [{ key: "period",  label: "Period", default: 14, min: 2 }] },
   { fn: "sqz",    label: "Squeeze Mom",       params: [] },
   { fn: "vol",    label: "Volume Profile",    params: [] },
   { fn: "tma",    label: "Triple MA",         params: [
@@ -20,14 +21,14 @@ const AVAILABLE = [
     { key: "mid",   label: "Mid",   default: 7  },
     { key: "slow",  label: "Slow",  default: 20 },
   ]},
-  { fn: "adx",    label: "ADX / DMI",         params: [{ key: "length", label: "Period", default: 14 }] },
+  { fn: "adx",    label: "ADX / DMI",         params: [{ key: "length", label: "Period", default: 14, min: 2 }] },
   { fn: "kc",     label: "Keltner Channel",   params: [
-    { key: "length", label: "Period", default: 20 },
+    { key: "length", label: "Period", default: 20, min: 2 },
     { key: "scalar", label: "ATR ×",  default: 1.5, int: false },
   ]},
-  { fn: "mfi",    label: "Money Flow Index",  params: [{ key: "length", label: "Period", default: 14 }] },
+  { fn: "mfi",    label: "Money Flow Index",  params: [{ key: "length", label: "Period", default: 14, min: 2 }] },
   { fn: "obv",    label: "OBV",               params: [] },
-  { fn: "cmf",    label: "Chaikin Money Flow", params: [{ key: "length", label: "Period", default: 20 }] },
+  { fn: "cmf",    label: "Chaikin Money Flow", params: [{ key: "length", label: "Period", default: 20, min: 2 }] },
   { fn: "mrd",    label: "Market Regime",     params: [] },
 ];
 
@@ -134,13 +135,14 @@ export default function IndicatorPanel({ active, onChange, combos = [], symbol, 
   // Parameterless indicators can only be active once, so removing by fn is exact.
   const handleRemoveFn   = (fn)    => onChange(active.filter(a => a.fn !== fn));
 
-  // Empty or invalid inputs fall back to the default; periods are whole numbers ≥ 1.
+  // Empty or invalid inputs fall back to the default; periods respect backend minimums (INDICATORS in backend/app.py).
   const cleanParams = (indicator, raw) => {
     const out = {};
     for (const p of indicator.params) {
+      const minVal = p.min ?? (p.int === false ? 0.1 : 1);
       let v = Number(raw[p.key]);
-      if (!Number.isFinite(v) || v <= 0) v = p.default;
-      out[p.key] = p.int === false ? v : Math.max(1, Math.round(v));
+      if (!Number.isFinite(v) || v < minVal) v = p.default;
+      out[p.key] = p.int === false ? v : Math.max(minVal, Math.round(v));
     }
     return out;
   };
@@ -328,7 +330,7 @@ export default function IndicatorPanel({ active, onChange, combos = [], symbol, 
               <input
                 type="number"
                 value={params[p.key] ?? p.default}
-                min={p.int === false ? 0.1 : 1}
+                min={p.min ?? (p.int === false ? 0.1 : 1)}
                 step={p.int === false ? 0.1 : 1}
                 onChange={e => setParams(prev => ({ ...prev, [p.key]: e.target.value }))}
                 className="w-full bg-surface-1 border border-surface-3 rounded px-2 py-1 text-xs font-mono text-white outline-none focus:border-accent-cyan"

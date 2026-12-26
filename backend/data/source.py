@@ -64,8 +64,8 @@ def yf_lookback(timeframe: str, limit: int, crypto: bool = False) -> timedelta:
 # How far back to start an Alpaca bar query. Generous enough that `limit` bars
 # (up to a few thousand) fit inside the window, including weekends/holidays.
 LOOKBACK_ALPACA = {
-    "1Min":  timedelta(days=10),
-    "5Min":  timedelta(days=45),
+    "1Min":  timedelta(days=20),
+    "5Min":  timedelta(days=60),
     "15Min": timedelta(days=90),
     "30Min": timedelta(days=180),
     "1Hour": timedelta(days=365 * 2),

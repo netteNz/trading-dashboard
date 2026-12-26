@@ -1,4 +1,5 @@
 import os
+import re
 import json as _json
 import logging
 from flask import Flask, jsonify, request, send_from_directory
@@ -40,8 +41,18 @@ ALLOWED_ORIGINS = [o.strip() for o in os.getenv(
 if os.getenv("PUBLIC_URL"):
     ALLOWED_ORIGINS.append(os.getenv("PUBLIC_URL").rstrip("/"))
 
+def _allow_socket_origin(origin, environ):
+    # Accept requests with no Origin (non-browser/test clients), explicitly configured
+    # origins, and the request's own scheme://host (same-origin container deploys).
+    if not origin or origin in ALLOWED_ORIGINS:
+        return True
+    scheme = environ.get("wsgi.url_scheme")
+    host = environ.get("HTTP_HOST")
+    return bool(scheme and host and origin == f"{scheme}://{host}")
+
+
 CORS(app, origins=ALLOWED_ORIGINS, supports_credentials=True)
-socketio = SocketIO(app, cors_allowed_origins=ALLOWED_ORIGINS, async_mode="threading")
+socketio = SocketIO(app, cors_allowed_origins=_allow_socket_origin, async_mode="threading")
 init_auth(app)
 
 ds = DataSource()
@@ -273,7 +284,12 @@ def get_chart(symbol: str):
 
     warnings: list[str] = []
     raw_indicators = request.args.get("indicators")
-    indicator_list = INDICATOR_PRESETS.get(preset, DEFAULT_INDICATORS)
+    if preset in INDICATOR_PRESETS:
+        indicator_list = INDICATOR_PRESETS[preset]
+    else:
+        indicator_list = DEFAULT_INDICATORS
+        if not raw_indicators:
+            warnings.append(f"unknown preset {preset!r}; using 'full'")
     if raw_indicators:
         try:
             parsed = _json.loads(raw_indicators)
@@ -339,8 +355,15 @@ def list_indicators():
     })
 
 
+_RL_SYMBOL_RE = re.compile(r"^[A-Z0-9.\-]{1,12}$")
+
+
 @app.route("/api/signals/<symbol>")
 def get_rl_signals(symbol: str):
+    clean = symbol.upper()
+    if not _RL_SYMBOL_RE.match(clean):
+        return jsonify({"error": f"Invalid symbol: {symbol}"}), 400
+
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
     # Candidate directories in priority order: env override, then both known
@@ -356,14 +379,15 @@ def get_rl_signals(symbol: str):
 
     file_path = None
     for d in candidates:
-        p = os.path.normpath(os.path.join(d, f"{symbol.lower()}_signals.json"))
+        p = os.path.normpath(os.path.join(d, f"{clean.lower()}_signals.json"))
         if os.path.exists(p):
             file_path = p
             break
 
     if file_path is None:
-        checked = [os.path.normpath(os.path.join(d, f"{symbol.lower()}_signals.json")) for d in candidates]
-        return jsonify({"error": f"Signals not found for {symbol}", "checked_paths": checked}), 404
+        checked = [os.path.normpath(os.path.join(d, f"{clean.lower()}_signals.json")) for d in candidates]
+        log.debug("RL signals not found for %s; checked=%s", clean, checked)
+        return jsonify({"error": f"Signals not found for {clean}"}), 404
 
     try:
         with open(file_path, "r") as f:

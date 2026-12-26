@@ -15,8 +15,11 @@ def momentum_oscillator(df: pd.DataFrame, period: int = 14, smooth: int = 3) -> 
     gain  = delta.clip(lower=0).ewm(span=period, adjust=False).mean()
     loss  = (-delta.clip(upper=0)).ewm(span=period, adjust=False).mean()
 
-    rs  = gain / loss.replace(0, np.nan)
-    osc = 100 - (100 / (1 + rs))
+    total = gain + loss
+    # Equivalent to 100 - 100/(1 + gain/loss), but handles loss==0 -> 100 and
+    # flat gain==loss==0 -> 50 without NaN/inf. Preserves NaN on bar 0.
+    osc = (100.0 * gain / total.replace(0.0, np.nan)).where(total != 0.0, 50.0)
+    osc = osc.where(gain.notna())
 
     signal = osc.ewm(span=smooth, adjust=False).mean()
 

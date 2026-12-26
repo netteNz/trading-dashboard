@@ -116,11 +116,12 @@ def _wvs(df, **_):
 
 def _vrb(df, anchor="session", **_):
     vw = vwap_band(df, anchor=anchor)
+    has_band = vw["VWAP_UPPER"] > vw["VWAP_LOWER"]
     k = _pick(ta.stoch(df["high"], df["low"], df["close"]), "STOCHk")
     atr = ta.atr(df["high"], df["low"], df["close"], 14)
     calm = atr < atr.rolling(20).mean()
-    buy  = (df["low"]  <= vw["VWAP_LOWER"]) & (k < 20) & calm
-    sell = (df["high"] >= vw["VWAP_UPPER"]) & (k > 80) & calm
+    buy  = has_band & (df["low"]  <= vw["VWAP_LOWER"]) & (k < 20) & calm
+    sell = has_band & (df["high"] >= vw["VWAP_UPPER"]) & (k > 80) & calm
     return buy, sell
 
 
@@ -169,7 +170,9 @@ def _uvb(df, anchor="utc", **_):
     adx = _adx(df)
     atr = ta.atr(df["high"], df["low"], c, 14)
     expanding = (adx > 20) & (atr > atr.rolling(20).mean())
-    return (_cross_above(c, vw["VWAP_UPPER"]) & expanding), (_cross_below(c, vw["VWAP_LOWER"]) & expanding)
+    has_band = vw["VWAP_UPPER"] > vw["VWAP_LOWER"]
+    return ((has_band & _cross_above(c, vw["VWAP_UPPER"]) & expanding),
+            (has_band & _cross_below(c, vw["VWAP_LOWER"]) & expanding))
 
 
 # ── divergence (both markets) ─────────────────────────────────────────────────

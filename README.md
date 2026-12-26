@@ -99,6 +99,56 @@ Open `http://<pi-ip>:8000`. Same-origin Socket.IO works automatically without `P
 
 > **Security:** `AUTH_DISABLED=1` trusts every host that can reach port `8000` on your LAN. Never port-forward `8000` to the internet; isolate from untrusted/IoT VLANs or enable GitHub OAuth instead.
 
+### Runtime Overview
+
+```text
+LAN Browser (http://<pi-ip>:8000)
+   └─► Docker container: tradeview (ARM64, 768 MiB cap)
+         ├─ gunicorn (gthread, 1 worker × 50 threads)
+         │    ├─ serves built React UI from /app/static
+         │    ├─ serves /api/* REST (yfinance + Alpaca REST, in-memory TTL bar cache)
+         │    └─ serves Socket.IO (/socket.io, same-origin allowed)
+         └─ background Alpaca WS threads (stocks: SPY, crypto: BTC-USD)
+              └─ reads secrets from ~/.config/tradeview/.env (chmod 600, off Samba)
+```
+
+- **Stateless:** Bar cache lives in RAM (rebuilds on start). Logs rotate via Docker `json-file` (`10m × 3`).
+- **Reboot behavior:** `restart: unless-stopped` auto-starts the container on boot **unless** you explicitly ran `stop` or `down`.
+- **One-stream rule:** While running with `ENABLE_STREAM=1`, keep `ENABLE_STREAM=0` on any other dev/local instance using the same Alpaca keys (Alpaca allows one live stream per key).
+
+### Control Cheat Sheet
+
+Run from `<deploy-dir>` (or prefix with `ssh <pi-host> "cd <deploy-dir> && ..."`):
+
+```bash
+# Status & health
+docker compose -f docker-compose.lan.yml ps
+
+# Live resource usage
+docker stats --no-stream tradeview
+
+# Tail logs (Ctrl+C to exit)
+docker logs -f --tail 50 tradeview
+
+# Stop (stays stopped even after a reboot)
+docker compose -f docker-compose.lan.yml stop
+
+# Resume / start again
+docker compose -f docker-compose.lan.yml start
+
+# Restart (use `up -d` instead if you edited .env so Docker reloads env vars)
+docker compose -f docker-compose.lan.yml restart
+docker compose -f docker-compose.lan.yml up -d
+
+# Rebuild after updating source
+docker compose -f docker-compose.lan.yml up -d --build
+
+# Tear down container & network (keeps source, compose file, and .env)
+docker compose -f docker-compose.lan.yml down
+```
+
+*Tip: Omit `-f docker-compose.lan.yml` if your deployment file is named `docker-compose.yml`.*
+
 ---
 
 ## API

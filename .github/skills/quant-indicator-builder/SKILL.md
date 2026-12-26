@@ -26,9 +26,13 @@ from mathematical spec → Python function → engine method → Flask route →
 backend/indicators/
 ├── engine.py                  ← IndicatorEngine class (chainable, add_* methods)
 └── custom/
-    ├── vwap_band.py           ← Returns DataFrame cols: VWAP, VWAP_UPPER, VWAP_LOWER
-    └── momentum.py            ← Returns DataFrame cols: MOM_OSC, MOM_SIGNAL, MOM_HIST
-                                                          SQZ_VAL, SQZ_ON
+    ├── vwap_band.py           ← VWAP, VWAP_UPPER, VWAP_LOWER (session/utc/rolling anchored)
+    ├── momentum.py            ← MOM_OSC, MOM_SIGNAL, MOM_HIST; SQZ_VAL, SQZ_ON
+    ├── triple_ma.py           ← TMA_<f/m/s>, TMA_ALIGN (Int64 masked), TMA_BUY, TMA_SELL
+    ├── regime.py              ← MRD_REGIME (1/-1/2/0), REGIME_COLORS
+    ├── volume_delta.py        ← VDELTA, VDELTA_CUM (OHLCV intrabar pressure proxy)
+    ├── combo_signals.py       ← SIGNAL_RULES, combo_signals, tie-safe non-repainting _divergence
+    └── signal_stats.py        ← score_markers (hit, base_up, median move, MAE/MFE in ATR, horizon)
 ```
 
 **Data contract for every indicator:**
@@ -138,36 +142,60 @@ class IndicatorEngine:
         return self   # keep chain intact
 ```
 
-### Series Registry
+### Series Registration (`_indicator_meta` + `_signal_cols`)
 
-Every indicator that gets added must declare its **series metadata** so the frontend
-knows how to render it. Add an entry to `engine.SERIES_META` dict (create if not exists):
+Use `self._suffix(...)` + `self._concat(result, sfx)` so adding the same indicator twice gets `_2`/`_3` suffixes instead of colliding, and append render metadata to `self._indicator_meta`:
 
 ```python
-SERIES_META = {
-    # col_name         : { pane, type, color, label }
-    "VWAP"             : { "pane": 0, "type": "line",      "color": "#f0883e", "label": "VWAP"        },
-    "MOM_OSC"          : { "pane": 2, "type": "line",      "color": "#bc8cff", "label": "Mom Osc"     },
-    "MOM_HIST"         : { "pane": 2, "type": "histogram", "color": "#3fb950", "label": "Mom Hist"    },
-    # ← add yours here
-    "<COL_A>"          : { "pane": 1, "type": "line",      "color": "#58a6ff", "label": "<Name>"      },
-}
+from indicators.custom.<indicator_name> import <indicator_name>
+
+class IndicatorEngine:
+    def add_<indicator>(self, period: int = 14) -> "IndicatorEngine":
+        sfx = self._suffix("<COL_A>")
+        result = <indicator_name>(self.df, period=period)
+        self._concat(result, sfx)
+        self._indicator_meta.append({
+            "key":   "<COL_A>" + sfx,
+            "type":  "line",          # "line" | "histogram" | "scatter" | "squeezeDots"
+            "pane":  14,              # next free sub-pane (see table below)
+            "color": "#58a6ff",
+            "label": "<Display Name>",
+            # optional:
+            # "lineStyle": "dashed" | "dotted",
+            # "levels":    [{"value": 0, "color": "#8b949e"}],
+            # "colorMap":  {"1": "#3fb950", "-1": "#f85149"},
+            # "colorMode": "momentum4" | "sign" | "candle",
+            # "valueMap":  {"1": "BULL", "-1": "BEAR"},
+        })
+        # Optional: register BUY/SELL markers so SignalScorecard scores them:
+        # self._signal_cols.append((f"<LABEL>{sfx}", f"<BUY_COL>{sfx}", f"<SELL_COL>{sfx}"))
+        return self
 ```
 
-**Pane assignment rules:**
-| pane | contents                          |
-|------|-----------------------------------|
-| 0    | price chart (overlays: EMA, VWAP, BBands) |
-| 1    | volume                            |
-| 2    | first oscillator (RSI, Mom Osc)   |
-| 3    | second oscillator / MACD          |
-| 4+   | anything new                      |
+**Fixed pane assignment table (`backend/indicators/engine.py`):**
+| pane | contents |
+|------|----------|
+| 0 | price chart overlays (`EMA`, `SMA`, `BBands`, `KC`, `VWAP`, `TMA`, `sig` markers) |
+| 1 | `RSI` / `MFI` (shared 0–100 scale) |
+| 2 | `MACD` |
+| 3 | `ATR` |
+| 4 | `Stochastic` |
+| 5 | `Volume` + `Vol MA 20` |
+| 6 | `Mom Oscillator` |
+| 7 | `Squeeze Momentum` (`SQZ_VAL` histogram + `SQZ_ON` zero-line `squeezeDots`) |
+| 8 | `TMA Align` |
+| 9 | `ADX / DMI` |
+| 10 | `OBV` |
+| 11 | `CMF` |
+| 12 | `Market Regime` (`MRD_REGIME`) |
+| 13 | `Volume Delta` (`VDELTA` + `VDELTA_CUM`) |
+| 14+ | next free pane |
 
-**Series types** → maps to lightweight-charts series:
+**Series types** → maps to `lightweight-charts` series in `TradingChart.jsx`:
 - `"line"` → `addLineSeries()`
-- `"histogram"` → `addHistogramSeries()`
-- `"area"` → `addAreaSeries()`
-- `"candlestick"` → `addCandlestickSeries()` (rare for indicators)
+- `"histogram"` → `addHistogramSeries()` (supports `colorMap` or `colorMode`: `"momentum4" | "sign" | "candle"`)
+- `"scatter"` → candle chart BUY/SELL arrow markers (pane 0)
+- `"squeezeDots"` → zero-line non-scaling point markers (`lineVisible: false`, `autoscaleInfoProvider: () => null`)
 
 ---
 
@@ -175,22 +203,18 @@ SERIES_META = {
 
 **File:** `backend/app.py`
 
-In `_build_engine()`, add an `elif` branch for the new fn key:
+Register the new indicator in the `INDICATORS` registry (`fn -> (method_name, kwarg_schema)` — `_build_engine()` dispatches from it automatically and rejects unknown fns/kwargs with warnings):
 
 ```python
-"<key>": ("add_<indicator>", {"<kwarg>": (int, 1, 500)}),   # INDICATORS registry in app.py
-```
-
-In `INDICATOR_PRESETS`, add to relevant presets or define a new one:
-
-```python
-INDICATOR_PRESETS = {
-    "momentum": [..., {"fn": "<key>", "kwargs": {"period": 14}}],
+INDICATORS = {
+    ...
+    "<key>": ("add_<indicator>", {"period": (int, 2, 500)}),
 }
 ```
 
-The `/api/bars` endpoint already serialises all columns — no route changes needed
-as long as the column names are registered in `SERIES_META`.
+Optionally compose it into `INDICATOR_PRESETS` (with matching display metadata in `PRESET_INFO`: `kind`, `markets`, `label`, `tf`, `desc`).
+
+`GET /api/chart/<symbol>` fetches `limit + WARMUP_BARS` (250), runs `_build_engine()`, scores markers via `engine.signal_stats(horizon=horizon, last=limit)` (`?horizon=` default `10`, range `1..100`), trims with `engine.tail(limit)`, and returns `{candles[], indicators[], stats{}, warnings[]}`. No route edits are needed.
 
 ---
 
@@ -198,37 +222,11 @@ as long as the column names are registered in `SERIES_META`.
 
 **File:** `frontend/src/components/IndicatorPanel.jsx`
 
-Add the new indicator to the `INDICATOR_CATALOG` array (create if not exists):
-
-```jsx
-const INDICATOR_CATALOG = [
-  // existing ...
-  {
-    fn: "<key>",
-    label: "<Display Name>",
-    category: "momentum",   // trend | momentum | volatility | volume
-    params: [
-      { key: "period", label: "Period", type: "number", default: 14, min: 2, max: 200 }
-    ],
-  },
-];
-```
+Add `{ fn: "<key>", label: "<Display Name>" }` to `BASE_INDICATORS`, add `"<key>"` to the matching `GROUPS` entry, and (optionally) add friendly labels/defaults in `PARAM_META` / `FN_DEFAULTS`. Parameter `min`/`max`/`type` schemas hydrate automatically from `GET /api/indicators` — do not duplicate schemas manually.
 
 **File:** `frontend/src/components/TradingChart.jsx`
 
-The chart renders series from the API response automatically if `SERIES_META` is
-passed down with the data. No manual series additions needed — just ensure the
-metadata travels from `engine.SERIES_META` → Flask JSON response → React state.
-
-If the backend isn't yet passing `SERIES_META`, add to the `/api/bars` response:
-
-```python
-return jsonify({
-    "bars":   records,
-    "meta":   IndicatorEngine.SERIES_META,
-    "symbol": symbol,
-})
-```
+The chart renders series dynamically from `data.indicators` (including `squeezeDots`, `colorMode`, `colorMap`, `valueMap`, and `levels`). No manual edits are needed for new indicators using those types.
 
 ---
 
@@ -274,18 +272,9 @@ return jsonify({
 
 ## Common Design Patterns
 
-### Divergence Detection (for signals)
-```python
-def _detect_divergence(price: pd.Series, indicator: pd.Series, window: int = 5) -> pd.Series:
-    """Returns +1 bullish div, -1 bearish div, 0 otherwise."""
-    price_highs = price.rolling(window).max() == price
-    osc_highs   = indicator.rolling(window).max() == indicator
-    bearish = price_highs & ~osc_highs
-    price_lows = price.rolling(window).min() == price
-    osc_lows   = indicator.rolling(window).min() == indicator
-    bullish = price_lows & ~osc_lows
-    return bullish.astype(int) - bearish.astype(int)
-```
+### Divergence Detection (tie-safe, non-repainting)
+Reuse `_divergence(price, osc, k, min_gap, max_gap, lows, osc_mid=None)` in `backend/indicators/custom/combo_signals.py`.
+It confirms a pivot `k` bars after the swing (window `p-k … p+k` ends at `t`, zero look-ahead) and deduplicates consecutive flat-plateau ties so equal adjacent lows/highs never overwrite `prev_pos` with `gap = 1`.
 
 ### Normalising an Oscillator to 0–100
 ```python
@@ -301,22 +290,19 @@ def _ema(series: pd.Series, span: int) -> pd.Series:
     return series.ewm(span=span, adjust=False).mean()
 ```
 
-### Dynamic Color Column (for histogram direction)
-```python
-result["HIST_COLOR"] = np.where(hist >= 0, "#3fb950", "#f85149")
-# Pass this to lightweight-charts histogram series as `color` field per bar
-```
+### Dynamic Histogram Colors
+Do **not** add a `HIST_COLOR` DataFrame column. Declare `"colorMode": "momentum4" | "sign" | "candle"` (or `"colorMap": {"1": "#3fb950", ...}`) in `self._indicator_meta` inside `backend/indicators/engine.py`; `TradingChart.jsx` computes per-bar colors client-side.
 
 ---
 
 ## Quant Standards
 
-- **Warm-up period:** Document it. Minimum bars = max(lookbacks). Return NaN cleanly.
+- **Warm-up period:** Document it. Minimum bars = max(lookbacks). Return `NaN` (or nullable `Int64` masked with `.where(warm)` for discrete states like `TMA_ALIGN`) cleanly.
 - **Vectorisation:** Use `.rolling()`, `.ewm()`, `.cumsum()`. Never iterate rows.
 - **Numerical stability:** Use `.replace(0, np.nan)` before division. Use `np.where()` for conditionals.
 - **Reproducibility:** All parameters exposed as function arguments with sensible defaults.
-- **No lookahead:** Never use future data. Avoid `.shift(-n)`. Rolling windows look backward only.
-- **Testing a new indicator:** Run `python -c "from indicators.custom.X import X; import yfinance as yf; df=yf.download('SPY','2023-01-01'); print(X(df).tail())"` to sanity check before wiring.
+- **No lookahead:** Never use future data. Avoid `.shift(-n)` (only `signal_stats.py` reads forward bars to score existing markers).
+- **Tests:** Add unit tests in `backend/tests/` (`test_engine.py`, `test_signal_stats.py`) and run `python -m pytest tests -p no:cacheprovider` (includes `test_combo_signals_never_look_ahead` and `test_every_preset_builds_without_warnings`).
 
 ---
 
@@ -327,20 +313,26 @@ result["HIST_COLOR"] = np.where(hist >= 0, "#3fb950", "#f85149")
    - Implement the Jurik smoothing algorithm (vectorised)
    - Output cols: RSX_<period>
 
-2. engine.py
+2. backend/indicators/engine.py
    - from indicators.custom.rsx import rsx
-   - def add_rsx(self, period=14): ...
-   - SERIES_META["RSX_14"] = { "pane": 2, "type": "line", "color": "#d2a8ff" }
+   - def add_rsx(self, length: int = 14):
+       sfx = self._suffix(f"RSX_{length}")
+       self._concat(rsx(self.df, length=length), sfx)
+       self._indicator_meta.append({"key": f"RSX_{length}{sfx}", "type": "line",
+                                    "pane": 14, "color": "#d2a8ff", "label": f"RSX {length}"})
+       return self
 
-3. app.py
-   - "rsx": ("add_rsx", {"length": (int, 2, 500)}) in the INDICATORS registry
-   - Add to "momentum" preset
+3. backend/app.py
+   - "rsx": ("add_rsx", {"length": (int, 2, 500)}) in INDICATORS
+   - Optionally add to INDICATOR_PRESETS (+ PRESET_INFO if creating a new preset)
 
-4. IndicatorPanel.jsx
-   - INDICATOR_CATALOG entry for "rsx" with period param
+4. frontend/src/components/IndicatorPanel.jsx
+   - Add { fn: "rsx", label: "RSX" } to BASE_INDICATORS and "rsx" to GROUPS ("osc")
+   - Params hydrate automatically from GET /api/indicators
 
-5. TradingChart.jsx
-   - Nothing if SERIES_META flows from backend ✓
+5. Verify
+   - Add tests in backend/tests/test_engine.py and run pytest
+   - TradingChart.jsx renders data.indicators automatically ✓
 ```
 
 ---

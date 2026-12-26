@@ -117,7 +117,7 @@ Before writing any code, answer all 7 questions:
 Every combo maps to one of three implementation types:
 
 ### Type A — New Preset (no new Python code)
-Compose existing `fn` keys. Edit only `app.py`:
+Compose existing `fn` keys. Edit only `backend/app.py` (`INDICATOR_PRESETS` + `PRESET_INFO` — the frontend loads presets dynamically from `GET /api/presets`, so no `IndicatorPanel.jsx` edit is needed):
 ```python
 INDICATOR_PRESETS["<key>"] = [
     {"fn": "ema",    "kwargs": {"length": 9}},
@@ -126,16 +126,15 @@ INDICATOR_PRESETS["<key>"] = [
     # ...
 ]
 ```
-Also add to `IndicatorPanel.jsx` AVAILABLE if it should appear in the UI.
 
 ### Type B — New Composite Indicator (single Python file)
 When the combo requires a derived signal (e.g. divergence score, regime label)
 that doesn't exist as a standalone indicator. Follow the 5-step pattern from
 `quant-indicator-builder`:
 1. `backend/indicators/custom/<name>.py`
-2. `IndicatorEngine.add_<name>()` (use `_suffix`/`_concat`; pick pandas-ta columns by prefix)
-3. `INDICATORS` registry entry in `app.py` (fn → engine method + kwarg schema)
-4. `IndicatorPanel.jsx` AVAILABLE + GROUPS entry
+2. `IndicatorEngine.add_<name>()` (use `_suffix`/`_concat`/`_indicator_meta`; optional `_signal_cols` for `SignalScorecard`)
+3. `INDICATORS` registry entry in `backend/app.py` (fn → engine method + kwarg schema)
+4. `frontend/src/components/IndicatorPanel.jsx`: `BASE_INDICATORS` + `GROUPS` (optional `PARAM_META` / `FN_DEFAULTS`; schemas hydrate from `/api/indicators`)
 5. Tests in `backend/tests/` (columns, `_2` suffix, no look-ahead)
 
 ### Signal markers (BUY/SELL arrows)
@@ -168,25 +167,25 @@ These are greenfield — full specs in `references/combos.md`:
 
 ---
 
-## Pane Layout Reference
+## Pane Layout Reference (fixed in `backend/indicators/engine.py`)
 
 ```
 Pane 0  ── Price (candles)
-           └── overlays: EMA, SMA, BBands, Keltner, VWAP bands, Ichimoku cloud
-
-Pane 1  ── Volume bars
-           └── overlays: OBV line, CMF line
-
-Pane 2  ── Primary oscillator
-           └── RSI, Stochastic, MFI, Williams %R, CCI, Adaptive RSI
-
-Pane 3  ── Secondary oscillator / MACD
-           └── MACD (line+hist), Mom Oscillator, Squeeze Momentum
-
-Pane 4  ── Tertiary / regime
-           └── ADX, ATR%, Market Regime, Volume Delta
-
-Pane 5+ ── Divergence signals, composite scores
+           └── overlays: EMA, SMA, BBands, Keltner, VWAP bands, TMA, sig markers
+Pane 1  ── RSI / MFI (shared 0–100 scale)
+Pane 2  ── MACD (line + signal + momentum4 histogram)
+Pane 3  ── ATR
+Pane 4  ── Stochastic (80/20 levels)
+Pane 5  ── Volume (candle-colored bars) + Vol MA 20
+Pane 6  ── Mom Oscillator (MOM_OSC / MOM_SIGNAL / momentum4 MOM_HIST)
+Pane 7  ── Squeeze Momentum (momentum4 SQZ_VAL + zero-line SQZ_ON squeezeDots)
+Pane 8  ── TMA Align (BULL / BEAR / MIXED, Int64 warm-up masked)
+Pane 9  ── ADX / DMI
+Pane 10 ── OBV + OBV EMA
+Pane 11 ── CMF (sign-colored histogram)
+Pane 12 ── Market Regime (TREND UP / TREND DN / HIGH VOL / RANGE)
+Pane 13 ── Volume Delta Proxy (sign-colored VDELTA + VDELTA_CUM)
+Pane 14+── Next free pane
 ```
 
 **Rule:** Never put more than 3 line series in the same pane. If a combo needs
@@ -198,9 +197,9 @@ more, split into a new pane and note it in the combo spec.
 
 Before wiring any combo to the frontend:
 
-- [ ] Smoke test: `python -c "from indicators.custom.X import X; import yfinance as yf; df=yf.download('SPY','2023-01-01'); print(X(df).tail(5))"`
-- [ ] No NaN bleed past warm-up period (first N rows only)
-- [ ] No forward-looking calculations (no negative `.shift()`)
-- [ ] Column names don't collide with existing engine columns (`IndicatorEngine` keys)
-- [ ] Pane assignment follows layout reference above
-- [ ] Preset added to both `INDICATOR_PRESETS` (backend) and `AVAILABLE` (frontend)
+- [ ] `python -m pytest backend/tests -p no:cacheprovider` passes (covers `test_every_preset_builds_without_warnings` and `test_combo_signals_never_look_ahead`)
+- [ ] No NaN bleed past warm-up period (first N rows only; mask discrete states like `TMA_ALIGN` with nullable `Int64`)
+- [ ] No forward-looking calculations (no negative `.shift()`; only `signal_stats.py` reads future bars)
+- [ ] Column names don't collide with existing engine columns (use `_suffix` / `_concat`)
+- [ ] Pane assignment follows fixed layout above (`14+` for new standalone panes)
+- [ ] Presets added to `INDICATOR_PRESETS` + `PRESET_INFO` in `backend/app.py`; new standalone indicators added to `BASE_INDICATORS` + `GROUPS` in `IndicatorPanel.jsx`

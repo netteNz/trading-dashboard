@@ -35,7 +35,7 @@ stacked and momentum confirms direction at the midline.
 
 ---
 
-### Trend Strength Filter (`tsf`)
+### Trend Strength Filter (`tsf`) — Implemented
 **Hypothesis:** Only trade in the direction of trend when ADX confirms the move
 has strength, filtered by MACD histogram color.
 
@@ -68,7 +68,7 @@ def adx(df, period=14):
 
 ---
 
-### Keltner Squeeze (`ksqz`)
+### Keltner Squeeze (`ksqz`) — Implemented
 **Hypothesis:** When BBands contract inside Keltner Channel (the squeeze), a
 breakout is imminent. Momentum histogram direction predicts breakout direction.
 
@@ -150,7 +150,7 @@ band. Stochastic exhaustion + ATR confirms overextension.
 
 ---
 
-### Oversold Confluence (`osc`)
+### Oversold Confluence (`osc`) — Implemented
 **Hypothesis:** Triple oversold confirmation across price, money flow, and
 momentum gives high-conviction mean reversion entries.
 
@@ -197,28 +197,22 @@ into a ribbon breakout with above-average volume.
 
 ---
 
-### VWAP Cross Scalp (`vcs`)
+### VWAP Cross Scalp (`vcs`) — Implemented
 **Hypothesis:** Price crossing VWAP with RSI momentum and ATR-defined range
 is the cleanest intraday signal on liquid instruments.
 
 **Indicators:**
-- VWAP + bands (already in codebase)
-- RSI 7 (faster RSI for scalping — need to expose `length` param)
-- ATR 14 (already in codebase)
+- VWAP + bands (`vwap`)
+- RSI 7 (`rsi`, `length=7`)
+- ATR 14 (`atr`)
 
-**Signal logic:**
-- Long: Price crosses above VWAP AND RSI_7 > 50 AND ATR is contracting
-- Short: Price crosses below VWAP AND RSI_7 < 50
+**Signal logic (`combo_signals.py` `_vcs`):**
+- Long: Price crosses above VWAP AND RSI_7 > 50 AND `atr <= atr.rolling(20).mean()`
+- Short: Price crosses below VWAP AND RSI_7 < 50 AND `atr <= atr.rolling(20).mean()`
 - Stop: Opposite VWAP band
 
-**Type A preset (RSI 7 requires kwargs):**
-```python
-{"fn": "rsi", "kwargs": {"length": 7}},
-{"fn": "vwap", "kwargs": {}},
-{"fn": "atr",  "kwargs": {}},
-```
-**Best TF:** 1Min, 5Min  
-**Warm-up:** 14 bars
+**Best TF:** 1Min, 5Min
+**Warm-up:** 34 bars
 
 ---
 
@@ -269,7 +263,7 @@ MACD confirms momentum + RSI avoids buying extended moves.
 
 ---
 
-### Wyckoff Volume Spread (`wvs`)
+### Wyckoff Volume Spread (`wvs`) — Implemented
 **Hypothesis:** Accumulation and distribution phases show as divergence between
 price spread and volume. OBV + CMF + Squeeze confirm institutional footprint.
 
@@ -305,50 +299,45 @@ def cmf(df, period=20):
 
 ---
 
-### Market Regime Detector (`mrd`)
+### Market Regime Detector (`mrd` / preset `regime`) — Implemented
 **Hypothesis:** Markets cycle through 4 regimes: Trending Up, Trending Down,
 Ranging, High Volatility. Identifying regime first prevents strategy mismatch.
 
-**Inputs:**
-- ADX 14 (trend strength)
-- ATR% = ATR/Close × 100 (normalised volatility)
-- RSI 14 zone: <40 bear, 40-60 neutral, >60 bull
+**Module:** `backend/indicators/custom/regime.py` (`pane: 12`, per-bar `colorMap` + `valueMap` legend labels).
 
-**Output columns:**
-- `MRD_REGIME`: 0=range, 1=trend_up, 2=trend_down, 3=high_vol
-- `MRD_ADX`: raw ADX value
-- `MRD_ATRPCT`: ATR as % of price
+**Inputs:** ADX 14, ATR% (`ATR / Close * 100`, 50-bar 85th pct quantile), RSI 14.
 
-**Logic:**
-```python
-conditions = [
-    (adx > 25) & (rsi > 55),           # trending up
-    (adx > 25) & (rsi < 45),           # trending down
-    atr_pct > atr_pct.rolling(50).quantile(0.85),  # high vol
-]
-choices = [1, 2, 3]
-regime = np.select(conditions, choices, default=0)
-```
-**Type B — new custom indicator.**  
-**Best TF:** 1D  
-**Warm-up:** 50 bars
+**Output column (`MRD_REGIME`):**
+- `1` → `TREND UP` (green, `ADX > 25` and `RSI > 55`)
+- `-1` → `TREND DN` (red, `ADX > 25` and `RSI < 45`)
+- `2` → `HIGH VOL` (amber, `ATR% > rolling 85th pct`)
+- `0` → `RANGE` (gray, default; `NaN` during warm-up)
+
+Trend takes precedence over high volatility. Preset `regime` combines `mrd + adx + atr`.
+**Best TF:** 1D · **Warm-up:** 50 bars
 
 ---
 
-### Divergence Scanner (`divs`)
-**Hypothesis:** When price makes a new high/low but RSI and MACD do not
-confirm, the trend is exhausting. Triple divergence = very high conviction.
+### Divergence Scanner (`divs`) — Implemented
+**Hypothesis:** Confirmed divergence across multiple oscillators reduces false reversal signals.
+
+**Implementation:** `combo_signals.py` (`_divs`) reuses the tie-safe, non-repainting `_divergence()` pivot helper (`k=3`, `min_gap=5`, `max_gap=60`) across **RSI 14** (`osc_mid=50.0`), **MACD histogram**, and **OBV**. Emits BUY/SELL on confirmation bar when ≥2 of 3 agree.
+
+**Preset `divs`:** `rsi + macd + obv + atr + sig(combo="divs")`.
+**Best TF:** 1H, 1D · **Markets:** stocks, crypto.
+
+---
+
+### Volume Delta Proxy (`vdelta`) — Implemented
+**Hypothesis:** Intrabar close location relative to the high-low range approximates buying vs selling pressure when tick/orderflow data isn't available.
+
+**Module:** `backend/indicators/custom/volume_delta.py` (`pane: 13`, sign-colored histogram + cumulative delta line).
 
 **Output columns:**
-- `DIV_RSI`: +1 bullish, -1 bearish, 0 none
-- `DIV_MACD`: +1 bullish, -1 bearish, 0 none
-- `DIV_SCORE`: sum of above (-2 to +2) — plot as histogram
+- `VDELTA`: `volume * ((close - low) - (high - close)) / (high - low)` (`0.0` on zero-range dojis)
+- `VDELTA_CUM`: rolling sum over `cum_period` bars (default `20`, configurable `2..200`)
 
-**Implementation:** Uses `_detect_divergence()` pattern from quant-indicator-builder.
-
-**Type B — new custom indicator.**  
-**Best TF:** 1H, 1D  
-**Warm-up:** 26 bars (MACD slow)
+Strictly trailing, zero look-ahead.
 
 ---
 

@@ -155,7 +155,7 @@ entrypoint. Discuss with user before implementing.
 
 ## Implemented Custom Indicators (in codebase)
 
-- `adx` (ADX/DMI), `kc` (Keltner Channel), `mfi` (Money Flow Index), `obv` (OBV), `cmf` (Chaikin Money Flow), `mrd` (Market Regime Detector), `sig` (combo confluence markers, including confirmed non-repainting `rdiv`).
+- `adx` (ADX/DMI), `kc` (Keltner Channel), `mfi` (Money Flow Index), `obv` (OBV), `cmf` (Chaikin Money Flow), `mrd` (Market Regime Detector), `vdelta` (Volume Delta Proxy, OHLCV intrabar pressure + cumulative delta, `pane: 13`), `sig` (combo confluence markers, including confirmed non-repainting `rdiv` and 2-of-3 `divs` across RSI/MACD/OBV).
 
 ## Proposed New Custom Indicators (not yet in codebase)
 
@@ -165,7 +165,6 @@ These are greenfield — full specs in `references/combos.md`:
 |------|--------|------|-----------|
 | Adaptive RSI | `arsi` | Custom math | Medium |
 | Opening Range Break | `orb` | Session-aware | High |
-| Volume Delta Proxy | `vdelta` | Custom math | Medium |
 
 ---
 

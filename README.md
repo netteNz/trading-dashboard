@@ -47,6 +47,7 @@ File: `backend/.env`
 | `ALPACA_BASE_URL`   | no       | —                                   | unused, kept for future           |
 | `FLASK_PORT`        | no       | `5000`                              |                                   |
 | `RL_SIGNALS_DIR`    | no       | —                                   | override RL signals directory     |
+| `METRICS_TOKEN`     | no       | —                                   | Bearer token for `/metrics`; without it, open only if `AUTH_DISABLED=1`, else `404` |
 | `AUTH_DISABLED`     | dev      | `0`                                 | `1` skips OAuth/JWT locally only  |
 | `JWT_SECRET`        | prod     | —                                   | HS256 signing secret (≥ 32 chars) |
 | `GITHUB_CLIENT_ID`  | prod     | —                                   | GitHub OAuth app client ID        |
@@ -149,6 +150,17 @@ docker compose -f docker-compose.lan.yml down
 
 *Tip: Omit `-f docker-compose.lan.yml` if your deployment file is named `docker-compose.yml`.*
 
+### Observability (Prometheus & Grafana)
+
+- **Native metrics (`GET /metrics`):** exposed by `backend/metrics.py` (`prometheus-client`, single Gunicorn worker). Uses bounded label sets only (never raw ticker symbols):
+  - `tradeview_stream_*` (`state`, `status_code`, `live`, `ticks_total`, `last_tick_timestamp_seconds`, `reconnects_total`, `subscriptions`) and `tradeview_ws_clients`
+  - `tradeview_cache_*` (`requests_total`, `entries` for `bars` and `quotes`)
+  - `tradeview_upstream_fetch_*` (`duration_seconds`, `errors_total` for `yfinance`, `alpaca`, `alpaca_crypto`)
+  - `tradeview_http_*` (`requests_total`, `request_duration_seconds` by Flask route rule and status)
+  - Built-in Linux process metrics: `process_resident_memory_bytes`, `process_cpu_seconds_total`
+- **Blackbox probe:** configure `blackbox_exporter` against `http://<pi-ip>:8000/api/health` expecting HTTP `200` and `"status": "ok"`.
+- **Grafana dashboard:** ready-to-import 24-panel dashboard at [docs/grafana/tradeview-pi.json](docs/grafana/tradeview-pi.json) (`schemaVersion: 39`, `uid: "tradeview-pi"`, Prometheus datasource UID `"prometheus"`). Covers HTTP probe health/latency, stream states, RSS vs `768 MiB` cap, WS clients, tick rate, API p95 latency, cache hit ratios, upstream fetch p95/errors, and Pi CPU/RAM/temp/disk.
+
 ---
 
 ## API
@@ -157,18 +169,27 @@ docker compose -f docker-compose.lan.yml down
 |--------|--------------------------|---------------------------------------------------------------------------|--------------------------------|
 | GET    | `/api/health`            | — (public)                                                              | `{ status, provider, stream: { stocks, crypto } }` |
 | GET    | `/api/markets`           | —                                                                       | `{ stocks, crypto }` market metadata & watchlists |
-| GET    | `/api/chart/:symbol`     | `tf` (default `1Day`), `limit` (default `500`, max `5000`), `preset`, `indicators` | `{ candles[], indicators[], stats{}, warnings[] }` |
+| GET    | `/api/chart/:symbol`     | `tf` (default `1Day`), `limit` (default `500`, max `5000`), `horizon` (default `10`, `1..100`), `preset`, `indicators` | `{ candles[], indicators[], stats{}, warnings[] }` |
 | GET    | `/api/presets`           | —                                                                       | `{ name, label, desc, kind, tf, markets[], indicators[] }[]` |
 | GET    | `/api/presets/:name`     | —                                                                       | indicator list, or 404         |
-| GET    | `/api/indicators`        | —                                                                       | `{ standard[], custom[] }`     |
+| GET    | `/api/indicators`        | —                                                                       | `{ standard[], custom[], params{} }` |
+| GET    | `/api/quotes`            | `symbols` (comma-separated, max 25) or `market`                         | `{ quotes: { SYM: { price, prevClose, changePct } } }` (60s TTL cache) |
 | GET    | `/api/search?q=`         | `q`                                                                     | `{ symbol, name, exchange }[]` |
 | GET    | `/api/signals/:symbol`   | —                                                                       | RL ensemble signals JSON, or 404 |
+| GET    | `/metrics`               | — (Bearer `METRICS_TOKEN`, open if `AUTH_DISABLED=1`, else JSON `404`)  | Prometheus text exposition     |
 
 `tf` values: `1Min` `5Min` `15Min` `30Min` `1Hour` `1Day` `1Week`
 
-`preset` values: core `trend` `momentum` `scalp` `full`; combos `ttp` `tsf` `ksqz` `bbrsi` `osc` `tmt` `wvs`
-`vrb` `mburst` `vcs` `regime` `rdiv`; crypto-only `bmsb` `cpb` `uvb` (`markets` tag filters by market). Combo presets include a `sig` entry that draws BUY/SELL confluence markers
+`preset` values (20 total): core `trend` `momentum` `scalp` `full`; combos `ttp` `tsf` `ksqz` `bbrsi` `osc` `tmt` `wvs`
+`vrb` `mburst` `vcs` `regime` `rdiv` `divs`; crypto-only `bmsb` `cpb` `uvb` (`markets` tag filters by market). Combo presets include a `sig` entry that draws BUY/SELL confluence markers
 (rules in `backend/indicators/custom/combo_signals.py`; the toolbar's SIGNALS toggle hides them).
+
+### Shortcuts & UI Controls
+
+- **Keyboard:** `/` or `Ctrl+K` focus symbol search (`↑`/`↓`/`Enter`/`Esc` navigate results) · `1`–`7` switch timeframe (`1m`…`1W`) · `L` toggle Log/Linear price scale · `S` toggle BUY/SELL signal markers.
+- **Chart controls:** `Lin / Log / %` price scale modes, `Reset` zoom, resizable/hideable sub-panes, zero-re-render crosshair legend (OHLCV + overlays + readable `valueMap` labels for Regime/TMA/Squeeze).
+- **Sidebar & Scorecard:** editable per-market watchlist (`+`, hover `✕`, `↺` reset), inline indicator add/edit hydrated from `/api/indicators`, top-right Scorecard with `MFE`/`MAE` (in ATR) and `5 / 10 / 20` bar horizon selector.
+- **Persistence (`localStorage`):** `symbol`, `timeframe`, per-market `indicators`, per-market `watchlist`, `priceScale`, `scorecardHorizon`, `showSignals`, `paneLayout`, and Scorecard collapse state.
 
 ### Socket.IO events
 
@@ -184,7 +205,7 @@ docker compose -f docker-compose.lan.yml down
 
 Candle object shape: `{ time: unix_seconds, open, high, low, close, volume, ...indicator_keys }`
 
-Indicator meta shape: `{ key, type: "line"|"histogram"|"scatter", pane: int, color: hex, label, lineStyle?, levels?, colorMap? }`
+Indicator meta shape: `{ key, type: "line"|"histogram"|"scatter"|"squeezeDots", pane: int, color: hex, label, lineStyle?, levels?, colorMap?, colorMode?, valueMap? }`
 
 ---
 
@@ -228,11 +249,7 @@ def add_<name>(self, period: int = 14) -> "IndicatorEngine":
 "<shortname>": ("add_<name>", {"<kwarg>": (int, 1, 500)}),
 ```
 
-Then expose in `frontend/src/components/IndicatorPanel.jsx` by appending to `AVAILABLE`:
-
-```js
-{ fn: "<shortname>", label: "Display Name", params: [{ key: "period", label: "Period", default: 14 }] }
-```
+Then expose in `frontend/src/components/IndicatorPanel.jsx` by adding `{ fn: "<shortname>", label: "Display Name" }` to `BASE_INDICATORS`, placing `"<shortname>"` in `GROUPS`, and optionally adding defaults/labels in `PARAM_META` / `FN_DEFAULTS` (param `min`/`max`/`type` hydrate automatically from `/api/indicators`).
 
 ---
 

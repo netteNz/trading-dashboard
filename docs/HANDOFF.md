@@ -89,6 +89,16 @@ user PATH). `docker build -t tradeview:local . && docker run -d --name tradeview
 4. **CI notice:** `ubuntu-latest` moves to Ubuntu 26 from 2026-10-19. Should be harmless (Python pinned by
    setup-python, build in Docker); pin `ubuntu-24.04` if it causes trouble.
 
+## Session log — 2026-12-26 (branch `crypto-markets-scorecard`, pushed)
+
+- `395cb1b`: multi-arch `linux/amd64,linux/arm64` GHCR CI workflow, `docker-compose.lan.yml`, and LAN Raspberry Pi (ARM64) deployment docs in `README.md`.
+- `2f9b759`: High-severity indicator fixes (`vwap_band.py` causal translation-shifted volume-weighted variance, zero-band guards in `_vrb`/`_uvb`, `momentum.py` zero-loss handling).
+- `2197517`: LAN runtime overview & `docker compose` cheat sheet in `README.md`.
+- `0c9f529`: `signal_stats.py` MAE clamp (`>= 0`), `squeeze_momentum` Keltner alignment + `ta.linreg`, `GET /api/quotes` (60s TTL cache) + live watchlist/footer ticker tape, zero-re-render DOM crosshair legend.
+- `6a83a7e`: Grafana dashboard `docs/grafana/tradeview-pi.json` (initial 12 panels for Blackbox HTTP probe + host `node_exporter` metrics).
+- `83f6e69`: native Prometheus `/metrics` (`backend/metrics.py`, `prometheus-client==0.21.1`) with fail-closed `METRICS_TOKEN`/`AUTH_DISABLED` gating, hooks in `ws/stream.py`, `data/source.py`, and `app.py`, and Grafana dashboard expanded to 24 panels.
+- `6864e2d`: UX polish (`A1–A8`: Scorecard repositioned top-right, live 1s clock + close/`%` fallback, `localStorage` persistence for `timeframe`/per-market `indicators`/per-market `watchlist`/`priceScale`/`horizon`, inline param add/edit hydrated from `/api/indicators`, `Lin/Log/%` scale + `Reset` zoom, global hotkeys + search arrow nav, muted RL `N/A` pill), indicator upgrades (`B1–B5`: zero-line `squeezeDots`, `momentum4`/`sign`/`candle` dynamic histograms, `TMA_ALIGN` warm-up mask + Scorecard registration, `valueMap` labels, Stoch `80/20` & RSI `50` levels, `_divergence` flat-tie fix, symmetric `_vcs` ATR filter, Scorecard `MFE` + `5/10/20` horizon), and new catalog additions `divs` (2-of-3 confirmed RSI/MACD/OBV divergence) + `vdelta` (Volume Delta Proxy, `pane: 13`).
+
 ## Open ideas (not scheduled)
 
 - Markers are rule onsets, not backtested edges. Partly answered (2026-10-08): the in-sample scorecard

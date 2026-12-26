@@ -43,6 +43,17 @@ except `/api/health`; Socket.IO `connect`/`subscribe` check `socket_user()`. Fai
 not configured unless `AUTH_DISABLED=1`. Frontend: `src/lib/api.js` (`apiFetch`, silent refresh) and
 `src/auth/` (`AuthProvider`, `LoginScreen`) — use `apiFetch`, never raw `fetch`, for `/api` calls.
 
+### Metrics & Observability
+
+`backend/metrics.py` (`prometheus-client`, single Gunicorn worker `-w 1 --threads 50`) exposes `GET /metrics`
+with strictly bounded label sets (never raw ticker symbols): stream state/ticks/reconnects/subscriptions,
+`tradeview_ws_clients`, `bars`/`quotes` cache hits/misses/entries, upstream fetch duration/errors
+(`yfinance`, `alpaca`, `alpaca_crypto`), API request count/duration by Flask route rule, plus Linux process
+RSS/CPU. `init_metrics(app)` is registered **before** `init_auth(app)` so `401`/`503` responses are timed.
+`/metrics` gating: if `METRICS_TOKEN` is set, requires `Authorization: Bearer <token>`; otherwise allowed
+only when `AUTH_DISABLED=1`, returning JSON `404` (bypassing SPA fallback) when OAuth auth is active.
+Grafana dashboard: `docs/grafana/tradeview-pi.json` (24 panels, datasource UID `"prometheus"`).
+
 ## Environment
 
 `backend/.env` (copy from `.env.example`):
@@ -64,6 +75,7 @@ not configured unless `AUTH_DISABLED=1`. Frontend: `src/lib/api.js` (`apiFetch`,
 | `COOKIE_SECURE`     | no       | `1` (prod HTTPS) or `0` (local HTTP)         |
 | `TOKEN_VERSION`     | no       | Increment to revoke all active JWT sessions  |
 | `RL_SIGNALS_DIR`    | no       | Override path to RL signals JSON directory   |
+| `METRICS_TOKEN`     | no       | Bearer token for `/metrics` (fails closed without `AUTH_DISABLED=1`) |
 | `AUTH_DISABLED`     | dev      | `1` = skip auth (local only)                 |
 | `JWT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ALLOWED_USERS`, `PUBLIC_URL` | prod | Auth gate config — see `.env.example` |
 
@@ -108,15 +120,16 @@ Live tick:
 
 Vite proxies `/api` and `/socket.io` to `localhost:5000` in dev — no CORS wrangling needed locally.
 
-- **Bar cache**: `DataSource.get_bars` keeps fetched frames in memory per `(symbol, tf, limit)` (60 s intraday,
+- **Bar & quote cache**: `DataSource.get_bars` keeps fetched frames in memory per `(symbol, tf, limit)` (60 s intraday,
   5 min 1Day, 15 min 1Week; `CACHE_*` in `data/source.py`), so indicator/preset toggles don't re-download.
+  `DataSource.get_quotes` backs `GET /api/quotes` (60 s TTL cache, polled by `useQuotes` hook for watchlist and footer ticker tape).
   Errors aren't cached; callers get a copy.
 - **Warm-up**: `get_chart` fetches `WARMUP_BARS` (250) extra bars, computes everything, then `engine.tail(limit)`
   — long indicators (SMA 200, EMA 55, regime) are valid from the first visible bar.
 - **Scorecard**: `payload["stats"]` = `{COMBO: {horizon, base_up, buy, sell}}` from
-  `indicators/custom/signal_stats.py` (`HORIZON_BARS` = 10 in `backend/app.py`, passed as `horizon`): per side `n`, `open`, `hit`, `median_move_pct`,
-  `median_mae_atr`, scored on the displayed window. It is the **only** module that reads future bars, and only
-  to score existing markers. `SignalScorecard.jsx` shows it (hidden with SIGNALS off; collapse in `tv.scorecard`).
+  `indicators/custom/signal_stats.py` (`HORIZON_BARS` = 10 default, overridable via `?horizon=1..100`): per side `n`, `open`, `hit`, `median_move_pct`,
+  `median_mae_atr`, `median_mfe_atr`, scored on the displayed window (`TMA` is registered in `_signal_cols` too). It is the **only** module that reads future bars, and only
+  to score existing markers. `SignalScorecard.jsx` sits `top-right` (`right-[88px]`) to clear the top-left legend, exposes a `5 / 10 / 20` bar toggle, hides with SIGNALS off, and persists collapse in `tv.scorecard`.
 - `useChartData(…, enabled)` waits for `/api/presets` so the first load fetches once.
 
 ### IndicatorEngine Pattern
@@ -127,13 +140,15 @@ Indicator meta shape drives frontend rendering:
 ```python
 {
     "key":       "COL_NAME",          # must match a column in self.df
-    "type":      "line"|"histogram"|"scatter",
+    "type":      "line"|"histogram"|"scatter"|"squeezeDots",
     "pane":      0,                   # 0 = main chart overlay; 1+ = numbered sub-pane
     "color":     "#hex",
     "label":     "Display Name",
     "lineStyle": "dashed"|"dotted",   # optional
     "levels":    [{"value": 70, "color": "#hex"}],  # optional reference lines
     "colorMap":  {"1": "#hex", "-1": "#hex"},       # optional, histogram: colour per bar value
+    "colorMode": "momentum4"|"sign"|"candle",       # optional, dynamic histogram colours
+    "valueMap":  {"1": "TREND UP", "0": "RANGE"},   # optional, human-readable legend labels
 }
 ```
 
@@ -141,8 +156,8 @@ Sub-panes are rendered as separate `lightweight-charts` chart instances stacked 
 They are resizable (drag a pane's top edge; it trades height with the visible pane above) and hideable (eye icon →
 20px labelled strip). The layout is stored as weights + hidden flags per pane number in localStorage
 (`tv.paneLayout`) and applied by `applyLayout()` without rebuilding charts, so zoom survives. Pane numbers are fixed
-per indicator type (RSI 1, MACD 2, ATR 3, Stoch 4, Vol 5, Mom 6, SQZ 7, TMA 8, ADX 9, OBV 10, CMF 11, Regime 12;
-MFI shares RSI's pane), so a new indicator that needs its own pane takes the next free number.
+per indicator type (RSI 1, MACD 2, ATR 3, Stoch 4, Vol 5, Mom 6, SQZ 7, TMA 8, ADX 9, OBV 10, CMF 11, Regime 12,
+Vol Delta 13; MFI shares RSI's pane), so a new indicator that needs its own pane takes the next free number.
 
 ### Adding a Custom Indicator (3 touch points)
 
@@ -165,7 +180,7 @@ def add_<name>(self, ...) -> "IndicatorEngine":
 "<shortname>": ("add_<name>", {"<kwarg>": (int, 1, 500)}),
 ```
 
-Optionally expose in `frontend/src/components/IndicatorPanel.jsx` by appending to the `AVAILABLE` array.
+Optionally expose in `frontend/src/components/IndicatorPanel.jsx` by adding `{ fn: "<shortname>", label: "Display Name" }` to `BASE_INDICATORS`, placing it in `GROUPS`, and optionally adding defaults in `PARAM_META` / `FN_DEFAULTS` (param schemas hydrate automatically from `/api/indicators`).
 
 ### RL Signal Integration
 
@@ -191,9 +206,10 @@ toolbar (core buttons + combos select) and the IndicatorPanel combo cards from i
 frontend. The highlighted preset is derived (exact match of the active list), not stored. Preset name is passed
 as `?preset=` query param. Custom `indicators` JSON array param takes precedence over preset.
 
-Current presets: core `trend`, `momentum`, `scalp`, `full`; combos `ttp`, `tsf`, `ksqz`, `bbrsi`, `osc`, `tmt`,
+Current presets (20): core `trend`, `momentum`, `scalp`, `full`; combos `ttp`, `tsf`, `ksqz`, `bbrsi`, `osc`, `tmt`,
 `wvs`, `vrb`, `mburst`, `vcs`, `regime`, `rdiv` (confirmed RSI divergence: marked on the bar that confirms the
-pivot, 3 bars after the swing, so it never repaints); crypto-only combos `bmsb`, `cpb`, `uvb`.
+pivot, 3 bars after the swing, so it never repaints), `divs` (2-of-3 confirmed divergence across RSI, MACD
+histogram, and OBV); crypto-only combos `bmsb`, `cpb`, `uvb`.
 
 Combo presets end with `{"fn": "sig", "kwargs": {"combo": "<key>"}}`: BUY/SELL confluence markers from
 `backend/indicators/custom/combo_signals.py` (`SIGNAL_RULES`; markers on the bar a rule turns true, no
@@ -201,7 +217,7 @@ look-ahead — enforced by tests on daily `rolling` and hourly `utc` bars for ev
 
 ### Frontend State (App.jsx)
 
-Top-level state lives in `App.jsx`: `symbol` (persisted; `market` is derived from it), `markets` (from `/api/markets`), `timeframe`, `presets` (from `/api/presets`), `indicators` (active indicator list), `rlEnabled`, `showSignals` (persisted in localStorage), sidebar/panel collapse flags. `activePreset` and `rlSignals` are derived with `useMemo` (keep `rlSignals` referentially stable — it is a `TradingChart` rebuild dependency). `useChartData` re-fetches whenever symbol, timeframe, or indicators change (stable via `JSON.stringify`).
+Top-level state lives in `App.jsx`: `symbol` (`market` derived from it), `markets` (from `/api/markets`), `customWatchlists`, `timeframe`, `priceScaleMode`, `horizon`, `presets` (from `/api/presets`), `indicatorSchemas` (from `/api/indicators`), `indicators` (active indicator list), `rlEnabled`, `showSignals`, sidebar/panel collapse flags, and `useQuotes(watchlist)`. Persisted `localStorage` keys: `tv.symbol`, `tv.timeframe`, `tv.indicators.<market>`, `tv.watchlist.<market>`, `tv.priceScale`, `tv.scorecardHorizon`, `tv.showSignals`, `tv.paneLayout`, `tv.scorecard`. Global hotkeys: `/` or `Ctrl+K` (search focus + `↑`/`↓`/`Enter`/`Esc`), `1`–`7` (timeframes), `L` (Log/Lin scale), `S` (signals). `activePreset` and `rlSignals` are derived with `useMemo` (keep `rlSignals` referentially stable — it is a `TradingChart` rebuild dependency). `useChartData` re-fetches whenever symbol, timeframe, indicators, or horizon change (stable via `JSON.stringify`).
 
 ### Tailwind Theme
 

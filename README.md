@@ -77,7 +77,27 @@ All `/api/*` routes (except `/api/health`) and the Socket.IO connection require 
 app-issued JWT cookies (`backend/auth.py`). For local work set `AUTH_DISABLED=1` in `backend/.env`
 (the `.env.example` default); without either, `/api/*` answers 503.
 
-**Deploying:** single container on Azure Container Apps for ≈ $0/month — see [docs/DEPLOY_AZURE.md](docs/DEPLOY_AZURE.md).
+**Deploying:**
+- **Azure Container Apps (cloud standby):** see [docs/DEPLOY_AZURE.md](docs/DEPLOY_AZURE.md).
+- **LAN / Raspberry Pi (ARM64, \$0/mo):** see below.
+
+## LAN / Raspberry Pi (ARM64)
+
+Requires **64-bit OS** (`uname -m` → `aarch64`, e.g. Debian 12 / Raspberry Pi OS 64-bit) so `numpy`/`pandas` install from prebuilt `manylinux_aarch64` wheels on Python 3.13.
+
+```bash
+# Keep secrets off Samba-exported paths
+mkdir -p ~/.config/tradeview && chmod 700 ~/.config/tradeview
+cp backend/.env ~/.config/tradeview/.env && chmod 600 ~/.config/tradeview/.env
+
+# Start (pulls multi-arch amd64/arm64 image from GHCR, or add --build to compile locally)
+TRADEVIEW_ENV_FILE=~/.config/tradeview/.env docker compose -f docker-compose.lan.yml up -d
+```
+
+Open `http://<pi-ip>:8000`. Same-origin Socket.IO works automatically without `PUBLIC_URL`.
+`docker-compose.lan.yml` caps memory at `768m` and container logs at `10m × 3` to protect SD cards.
+
+> **Security:** `AUTH_DISABLED=1` trusts every host that can reach port `8000` on your LAN. Never port-forward `8000` to the internet; isolate from untrusted/IoT VLANs or enable GitHub OAuth instead.
 
 ---
 

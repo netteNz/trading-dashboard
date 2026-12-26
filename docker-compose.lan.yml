@@ -1,0 +1,35 @@
+# Single-container LAN / Raspberry Pi (ARM64) deployment.
+# Serves UI + /api + /socket.io on :8000 with AUTH_DISABLED=1 (LAN-only — do NOT
+# port-forward 8000 on your router). Keep secrets out of Samba shares (chmod 600).
+#
+# Pull from GHCR:  docker compose -f docker-compose.lan.yml up -d
+# Build locally:   docker compose -f docker-compose.lan.yml up -d --build
+services:
+  tradeview:
+    image: ghcr.io/nettenz/trading-dashboard:latest
+    build: .
+    container_name: tradeview
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - ${TRADEVIEW_ENV_FILE:-./backend/.env}
+    environment:
+      - TZ=America/New_York
+      - AUTH_DISABLED=1
+      - COOKIE_SECURE=0
+      - TRUST_PROXY=0
+      - ENABLE_STREAM=1
+      - PORT=8000
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s

@@ -340,6 +340,20 @@ def search():
     return jsonify(ds.search_symbols(q))
 
 
+@app.route("/api/quotes")
+def get_quotes():
+    raw = request.args.get("symbols", "").strip()
+    if raw:
+        symbols = [s.strip().upper() for s in raw.split(",") if s.strip()]
+        symbols = [s for s in symbols if _RL_SYMBOL_RE.match(s)][:25]
+    else:
+        market = request.args.get("market", "stocks")
+        if market not in MARKETS:
+            market = "stocks"
+        symbols = MARKETS[market]["watchlist"]
+    return jsonify({"quotes": ds.get_quotes(symbols)})
+
+
 @app.route("/api/indicators")
 def list_indicators():
     def _spec_json(spec):

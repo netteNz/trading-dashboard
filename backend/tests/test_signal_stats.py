@@ -111,3 +111,11 @@ def test_chart_stats_per_combo(long_client):
     marked = sum(c["SIG_TTP_BUY"] is not None for c in body["candles"])
     assert ttp["buy"]["n"] + ttp["buy"]["open"] == marked
     assert client.get("/api/chart/SPY?limit=200&preset=full").get_json()["stats"] == {}
+
+
+def test_score_markers_clamps_negative_mae_to_zero():
+    # Straight uptrend: future lows stay above entry close, so MAE must clamp to 0.0.
+    up = _frame([100.0 + 2.0 * i for i in range(40)])
+    s = score_markers(up, _mask(up, 15), _mask(up), horizon=5)
+    assert s["buy"]["n"] == 1
+    assert s["buy"]["median_mae_atr"] == 0.0

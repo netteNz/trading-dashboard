@@ -47,7 +47,7 @@ def score_markers(df: pd.DataFrame, buy: pd.Series, sell: pd.Series,
         mask = mask.fillna(False).astype(bool) & window
         scored = mask & complete
         move = (fwd[scored] / c[scored] - 1) * 100 * sign
-        adverse = (c - fwd_low) if sign > 0 else (fwd_high - c)
+        adverse = ((c - fwd_low) if sign > 0 else (fwd_high - c)).clip(lower=0.0)
         mae = (adverse[scored] / atr[scored]).replace([np.inf, -np.inf], np.nan).dropna()
         n = int(scored.sum())
         return {

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useChartData }  from "./hooks/useChartData";
 import { useWebSocket }  from "./hooks/useWebSocket";
 import { useRLSignals }  from "./hooks/useRLSignals";
+import { useQuotes }     from "./hooks/useQuotes";
 import TradingChart      from "./components/TradingChart";
 import SymbolSearch      from "./components/SymbolSearch";
 import IndicatorPanel    from "./components/IndicatorPanel";
@@ -107,6 +108,7 @@ export default function App() {
 
   const { data, loading, error, refetch } = useChartData(symbol, timeframe, indicators, presetsReady);
   const { lastTick, streamStatus }        = useWebSocket(symbol, market);
+  const rawQuotes                         = useQuotes(watchlist);
   const warnings = data?.warnings?.length ? data.warnings : null;
   const warningsKey = warnings ? JSON.stringify(warnings) : "";
   const showWarnings = !!warnings && warningsKey !== dismissedWarningsKey;
@@ -116,6 +118,15 @@ export default function App() {
     if (!data?.candles?.length) return null;
     return data.candles[data.candles.length - 1];
   }, [data]);
+
+  // Overlay live tick onto the active symbol's quote without extra polling
+  const quotes = useMemo(() => {
+    if (!lastTick?.close || lastTick.symbol !== symbol) return rawQuotes;
+    const base = rawQuotes[symbol];
+    const prev = base?.prevClose ?? latestCandle?.close ?? null;
+    const changePct = prev ? Number((((lastTick.close - prev) / prev) * 100).toFixed(2)) : (base?.changePct ?? 0);
+    return { ...rawQuotes, [symbol]: { price: lastTick.close, prevClose: prev, changePct } };
+  }, [rawQuotes, lastTick, symbol, latestCandle]);
 
   // prevClose = last fetched candle close; live ticks are compared against this
   const prevClose = latestCandle?.close ?? null;
@@ -281,6 +292,7 @@ export default function App() {
               combos={combos}
               symbol={symbol}
               watchlist={watchlist}
+              quotes={quotes}
               onSymbolChange={setSymbol}
             />
           </aside>
@@ -298,25 +310,29 @@ export default function App() {
       {/* ── Bottom ticker ── */}
       <footer className="h-6 bg-surface-1 border-t border-surface-2 overflow-hidden flex items-center shrink-0">
         <div className="ticker-tape flex items-center gap-8 text-[10px] font-mono text-surface-4 whitespace-nowrap">
-          {watchlist.map(sym => (
-            <button
-              key={sym}
-              onClick={() => setSymbol(sym)}
-              className="hover:text-accent-cyan transition-colors"
-            >
-              {sym} —
-            </button>
-          ))}
-          {/* Duplicate for seamless scroll */}
-          {watchlist.map(sym => (
-            <button
-              key={`${sym}_2`}
-              onClick={() => setSymbol(sym)}
-              className="hover:text-accent-cyan transition-colors"
-            >
-              {sym} —
-            </button>
-          ))}
+          {["", "_2"].flatMap(suffix =>
+            watchlist.map(sym => {
+              const q = quotes[sym];
+              const pctColor = q ? (q.changePct >= 0 ? "text-accent-green" : "text-accent-red") : "text-surface-4";
+              return (
+                <button
+                  key={`${sym}${suffix}`}
+                  onClick={() => setSymbol(sym)}
+                  className="hover:text-accent-cyan transition-colors flex items-center gap-1.5"
+                >
+                  <span className="text-white/90">{sym}</span>
+                  {q ? (
+                    <>
+                      <span>{q.price.toFixed(q.price >= 1000 ? 0 : 2)}</span>
+                      <span className={pctColor}>{q.changePct >= 0 ? "+" : ""}{q.changePct.toFixed(2)}%</span>
+                    </>
+                  ) : (
+                    <span>—</span>
+                  )}
+                </button>
+              );
+            })
+          )}
         </div>
       </footer>
     </div>

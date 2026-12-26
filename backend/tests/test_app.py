@@ -177,3 +177,36 @@ def test_rl_signals_404_hides_checked_paths(client, monkeypatch, tmp_path):
     body = res.get_json()
     assert res.status_code == 404
     assert "checked_paths" not in body
+
+
+# ── /api/quotes ───────────────────────────────────────────────────────────────
+
+def test_quotes_endpoint_returns_price_and_change(client, monkeypatch):
+    app_module.ds._quote_cache.clear()
+    bars = make_bars(pd.date_range("2025-01-02", periods=5, freq="B", tz="UTC"))
+    monkeypatch.setattr(app_module.ds, "get_bars", lambda symbol, tf, limit=5: bars)
+
+    res = client.get("/api/quotes?symbols=spy,qqq")
+    assert res.status_code == 200
+    quotes = res.get_json()["quotes"]
+    assert set(quotes) == {"SPY", "QQQ"}
+    expected_last = round(float(bars["close"].iloc[-1]), 4)
+    expected_prev = round(float(bars["close"].iloc[-2]), 4)
+    expected_pct = round((float(bars["close"].iloc[-1]) - float(bars["close"].iloc[-2])) / float(bars["close"].iloc[-2]) * 100.0, 2)
+    assert quotes["SPY"] == {"price": expected_last, "prevClose": expected_prev, "changePct": expected_pct}
+
+
+def test_quotes_skips_invalid_and_failed_symbols(client, monkeypatch):
+    app_module.ds._quote_cache.clear()
+    bars = make_bars(pd.date_range("2025-01-02", periods=5, freq="B", tz="UTC"))
+
+    def fake_get_bars(symbol, tf, limit=5):
+        if symbol == "BADONE":
+            raise ValueError("boom")
+        return bars
+
+    monkeypatch.setattr(app_module.ds, "get_bars", fake_get_bars)
+    res = client.get("/api/quotes?symbols=SPY,..%5Cx,BADONE")
+    assert res.status_code == 200
+    quotes = res.get_json()["quotes"]
+    assert list(quotes) == ["SPY"]

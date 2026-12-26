@@ -105,6 +105,7 @@ def _alpaca_frame(bars: pd.DataFrame, symbol: str, limit: int) -> pd.DataFrame:
 # keep the last candle current in between.
 CACHE_TTL_SECS = {"1Day": 300, "1Week": 900}
 CACHE_TTL_DEFAULT = 60          # intraday
+QUOTE_TTL_SECS = 60
 CACHE_MAX = 64
 
 
@@ -114,6 +115,7 @@ class DataSource:
         self._alpaca = None
         self._alpaca_crypto = None
         self._cache: dict[tuple, tuple[float, pd.DataFrame]] = {}
+        self._quote_cache: dict[str, tuple[float, dict]] = {}
         self._cache_lock = threading.Lock()
 
     def _get_alpaca(self):
@@ -222,6 +224,50 @@ class DataSource:
             sort=Sort.DESC,
         )
         return _alpaca_frame(self._get_alpaca_crypto().get_crypto_bars(request).df, symbol, limit)
+
+    def get_quotes(self, symbols: list[str]) -> dict[str, dict]:
+        """Lightweight snapshot quotes ({price, prevClose, changePct}) with 60s TTL cache."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        unique = list(dict.fromkeys(s.upper() for s in symbols if s))
+        if not unique:
+            return {}
+
+        now = time.monotonic()
+        out: dict[str, dict] = {}
+        missing: list[str] = []
+        with self._cache_lock:
+            for sym in unique:
+                hit = self._quote_cache.get(sym)
+                if hit and hit[0] > now:
+                    out[sym] = hit[1]
+                else:
+                    missing.append(sym)
+
+        if not missing:
+            return out
+
+        def _fetch_one(sym: str):
+            df = self.get_bars(sym, "1Day", limit=5)
+            if df.empty:
+                return sym, None
+            last = float(df["close"].iloc[-1])
+            prev = float(df["close"].iloc[-2]) if len(df) >= 2 else float(df["open"].iloc[-1])
+            change_pct = round((last - prev) / prev * 100.0, 2) if prev else 0.0
+            return sym, {"price": round(last, 4), "prevClose": round(prev, 4), "changePct": change_pct}
+
+        with ThreadPoolExecutor(max_workers=min(6, len(missing))) as pool:
+            futures = [pool.submit(_fetch_one, s) for s in missing]
+            for fut in futures:
+                try:
+                    sym, quote = fut.result()
+                    if quote is not None:
+                        out[sym] = quote
+                        with self._cache_lock:
+                            self._quote_cache[sym] = (time.monotonic() + QUOTE_TTL_SECS, quote)
+                except Exception as e:
+                    logger.warning("quote fetch failed: %s", e)
+        return out
 
     def search_symbols(self, query: str) -> list:
         try:

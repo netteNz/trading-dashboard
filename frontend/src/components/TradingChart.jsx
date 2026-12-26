@@ -105,6 +105,7 @@ export default function TradingChart({ data, lastTick, rlSignals = [], showSigna
     const candles = data.candles.filter(d => d.time && d.open != null);
 
     // ── Main chart ──────────────────────────────────────────────────────────
+    containerRef.current.style.position = "relative";
     const frame  = containerRef.current.parentNode;
     const totalH = () => (frame?.clientHeight || 500);
     const mainH  = Math.round(totalH() * MAIN_SHARE);   // provisional; applyLayout() sets the real one
@@ -298,6 +299,7 @@ export default function TradingChart({ data, lastTick, rlSignals = [], showSigna
       });
 
       panesRef.current[paneIdx] = { chart: subChart, el: wrap };
+      pane.indicators = paneIndicators;
       allCharts.push(subChart);
 
       for (const ind of paneIndicators) {
@@ -330,6 +332,75 @@ export default function TradingChart({ data, lastTick, rlSignals = [], showSigna
     }
 
     applyLayout();
+
+    // ── Crosshair legend (OHLCV + pane-0 overlays + sub-pane values) ────────
+    // Updates DOM nodes directly so moving the cursor triggers zero React re-renders.
+    const fmtPrice = (v) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(Math.abs(v) >= 1000 ? 1 : 2));
+    const fmtVol = (v) => {
+      if (v == null || !Number.isFinite(v)) return "—";
+      if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+      if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+      if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+      return `${v}`;
+    };
+    const mainInds = indicators.filter(i => i.pane === 0 && i.type !== "scatter");
+    const candleByTime = new Map(candles.map(c => [c.time, c]));
+    const lastCandle = candles[candles.length - 1] ?? null;
+
+    const legendEl = document.createElement("div");
+    legendEl.style.cssText = "position:absolute;left:8px;top:6px;z-index:3;pointer-events:none;"
+      + "font:10px 'JetBrains Mono',monospace;background:rgba(13,17,23,0.78);padding:2px 6px;"
+      + "border-radius:3px;max-width:calc(100% - 96px);display:flex;flex-wrap:wrap;gap:8px;line-height:1.4";
+    containerRef.current.appendChild(legendEl);
+
+    const makeSpan = (text, color) => {
+      const s = document.createElement("span");
+      s.textContent = text;
+      if (color) s.style.color = color;
+      return s;
+    };
+
+    const renderLegend = (bar) => {
+      legendEl.textContent = "";
+      if (bar) {
+        legendEl.append(
+          makeSpan(`O ${fmtPrice(bar.open)}`, "#e6edf3"),
+          makeSpan(`H ${fmtPrice(bar.high)}`, "#22c55e"),
+          makeSpan(`L ${fmtPrice(bar.low)}`, "#ef4444"),
+          makeSpan(`C ${fmtPrice(bar.close)}`, "#e6edf3"),
+          makeSpan(`V ${fmtVol(bar.volume)}`, "#fbbf24"),
+        );
+        for (const ind of mainInds) {
+          const val = bar[ind.key];
+          if (val != null) legendEl.append(makeSpan(`${ind.label} ${fmtPrice(val)}`, ind.color));
+        }
+      }
+      for (const p of panes.slice(1)) {
+        const parts = [];
+        for (const ind of p.indicators ?? []) {
+          const val = bar?.[ind.key];
+          const formatted = val == null ? null : (isVolumeKey(ind.key) ? fmtVol(val) : fmtPrice(val));
+          parts.push(formatted != null ? `${ind.label} ${formatted}` : ind.label);
+        }
+        p.label.textContent = [...new Set(parts)].join(" · ");
+      }
+    };
+
+    let lastShownTime = null;
+    renderLegend(lastCandle);
+    for (const source of allCharts) {
+      source.subscribeCrosshairMove(param => {
+        const t = param?.time;
+        if (t != null && candleByTime.has(t)) {
+          if (t === lastShownTime) return;
+          lastShownTime = t;
+          renderLegend(candleByTime.get(t));
+        } else if (lastShownTime !== null) {
+          lastShownTime = null;
+          renderLegend(lastCandle);
+        }
+      });
+    }
 
     // ── Keep every chart's visible range in sync ────────────────────────────
     let syncing = false;
@@ -369,6 +440,7 @@ export default function TradingChart({ data, lastTick, rlSignals = [], showSigna
 
     return () => {
       ro.disconnect();
+      legendEl.remove();
       for (const { chart: sub, el } of Object.values(panesRef.current)) {
         sub.remove();
         el.remove();

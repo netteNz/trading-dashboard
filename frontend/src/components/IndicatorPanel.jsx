@@ -84,7 +84,7 @@ function Section({ label, count, isOpen, onToggle, children }) {
 
 // ── Panel ─────────────────────────────────────────────────────────────────────
 
-export default function IndicatorPanel({ active, onChange, combos = [], symbol, watchlist = [], onSymbolChange }) {
+export default function IndicatorPanel({ active, onChange, combos = [], symbol, watchlist = [], quotes = {}, onSymbolChange }) {
   const [adding,   setAdding]   = useState(null);
   const [params,   setParams]   = useState({});
   const [sections, setSections] = useState({
@@ -166,22 +166,34 @@ export default function IndicatorPanel({ active, onChange, combos = [], symbol, 
         isOpen={sections.watchlist}
         onToggle={() => toggle("watchlist")}
       >
-        {watchlist.map(ticker => (
-          <button
-            key={ticker}
-            onClick={() => onSymbolChange?.(ticker)}
-            className={`w-full flex items-center justify-between px-4 py-1.5 text-left transition-colors ${
-              symbol === ticker
-                ? "text-accent-cyan bg-surface-2"
-                : "text-surface-4 hover:bg-surface-2 hover:text-white"
-            }`}
-          >
-            <span className="text-[11px] font-mono">{ticker}</span>
-            {symbol === ticker && (
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-cyan shrink-0" />
-            )}
-          </button>
-        ))}
+        {watchlist.map(ticker => {
+          const q = quotes[ticker];
+          const pctColor = q ? (q.changePct >= 0 ? "text-accent-green" : "text-accent-red") : "";
+          return (
+            <button
+              key={ticker}
+              onClick={() => onSymbolChange?.(ticker)}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors ${
+                symbol === ticker
+                  ? "text-accent-cyan bg-surface-2"
+                  : "text-surface-4 hover:bg-surface-2 hover:text-white"
+              }`}
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                {symbol === ticker && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-accent-cyan shrink-0" />
+                )}
+                <span className="text-[11px] font-mono">{ticker}</span>
+              </span>
+              {q && (
+                <span className="flex items-center gap-1.5 text-[10px] font-mono shrink-0">
+                  <span className="text-white/80">{q.price.toFixed(q.price >= 1000 ? 0 : 2)}</span>
+                  <span className={pctColor}>{q.changePct >= 0 ? "+" : ""}{q.changePct.toFixed(1)}%</span>
+                </span>
+              )}
+            </button>
+          );
+        })}
       </Section>
 
       {/* ── Active ─────────────────────────────────────────────────────────── */}

@@ -2,6 +2,7 @@ import { useState } from "react";
 
 const COLLAPSE_KEY = "tv.scorecard";
 const MIN_SAMPLE = 5;
+const HORIZONS = [5, 10, 20];
 
 function readCollapsed() {
   try { return localStorage.getItem(COLLAPSE_KEY) === "1"; } catch { return false; }
@@ -15,7 +16,7 @@ function Side({ label, arrow, color, s, base }) {
   if (!s || (s.n === 0 && s.open === 0)) return null;
   const thin = s.n < MIN_SAMPLE;
   return (
-    <div className={`flex items-center gap-2 ${thin ? "opacity-50" : ""}`}>
+    <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 ${thin ? "opacity-50" : ""}`}>
       <span className={color}>{arrow} {label} {s.n}</span>
       {thin ? (
         <span className="text-[#8b949e]">too few to judge{s.open ? ` · ${s.open} open` : ""}</span>
@@ -24,8 +25,11 @@ function Side({ label, arrow, color, s, base }) {
           <span className="text-white">hit {pct(s.hit)}</span>
           {base != null && <span className="text-[#8b949e]">(base {pct(base)})</span>}
           <span className="text-[#8b949e]">· median <span className="text-white">{signed(s.median_move_pct)}</span></span>
+          {s.median_mfe_atr != null && (
+            <span className="text-[#8b949e]">· peak <span className="text-accent-green">+{s.median_mfe_atr.toFixed(1)} ATR</span></span>
+          )}
           {s.median_mae_atr != null && (
-            <span className="text-[#8b949e]">· drawdown <span className="text-white">{s.median_mae_atr.toFixed(1)} ATR</span></span>
+            <span className="text-[#8b949e]">· dd <span className="text-white">{s.median_mae_atr.toFixed(1)} ATR</span></span>
           )}
           {s.open > 0 && <span className="text-[#8b949e]">· {s.open} open</span>}
         </>
@@ -34,9 +38,9 @@ function Side({ label, arrow, color, s, base }) {
   );
 }
 
-// What price did N bars after each combo marker, on the loaded bars. Context
-// for judging a setup on this symbol/timeframe, not a backtest.
-export default function SignalScorecard({ stats }) {
+// What price did N bars after each combo marker, on the loaded bars. Positioned
+// top-right (left of the 80px price axis) so it never overlaps the top-left legend.
+export default function SignalScorecard({ stats, horizon = 10, onHorizonChange }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const entries = Object.entries(stats ?? {});
   if (!entries.length) return null;
@@ -48,12 +52,32 @@ export default function SignalScorecard({ stats }) {
   };
 
   return (
-    <div className="absolute top-2 left-2 z-[5] bg-surface-1/90 border border-surface-3 rounded px-2 py-1.5 text-[10px] font-mono max-w-[min(560px,calc(100%-80px))]">
-      <button onClick={toggle} className="flex items-center gap-1.5 text-[#8b949e] hover:text-accent-cyan">
-        <span>{collapsed ? "▸" : "▾"}</span>
-        <span className="uppercase tracking-wider">Scorecard</span>
-        {collapsed && <span className="normal-case">· {entries.map(([k]) => k).join(", ")}</span>}
-      </button>
+    <div className="absolute top-2 right-[88px] z-[5] bg-surface-1/90 border border-surface-3 rounded px-2 py-1.5 text-[10px] font-mono max-w-[min(560px,calc(100%-104px))]">
+      <div className="flex items-center justify-between gap-3">
+        <button onClick={toggle} className="flex items-center gap-1.5 text-[#8b949e] hover:text-accent-cyan">
+          <span>{collapsed ? "▸" : "▾"}</span>
+          <span className="uppercase tracking-wider">Scorecard</span>
+          {collapsed && <span className="normal-case">· {entries.map(([k]) => k).join(", ")}</span>}
+        </button>
+        {!collapsed && onHorizonChange && (
+          <div className="flex items-center gap-0.5" onClick={e => e.stopPropagation()}>
+            <span className="text-[#8b949e] mr-1">bars:</span>
+            {HORIZONS.map(h => (
+              <button
+                key={h}
+                onClick={() => onHorizonChange(h)}
+                className={`px-1 py-0.25 rounded transition-colors ${
+                  horizon === h
+                    ? "bg-accent-cyan text-surface-0 font-bold"
+                    : "text-[#8b949e] hover:text-white hover:bg-surface-2"
+                }`}
+              >
+                {h}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       {!collapsed && (
         <div className="mt-1 flex flex-col gap-1.5">
           {entries.map(([name, s]) => (

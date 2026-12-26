@@ -48,7 +48,9 @@ def score_markers(df: pd.DataFrame, buy: pd.Series, sell: pd.Series,
         scored = mask & complete
         move = (fwd[scored] / c[scored] - 1) * 100 * sign
         adverse = ((c - fwd_low) if sign > 0 else (fwd_high - c)).clip(lower=0.0)
+        favorable = ((fwd_high - c) if sign > 0 else (c - fwd_low)).clip(lower=0.0)
         mae = (adverse[scored] / atr[scored]).replace([np.inf, -np.inf], np.nan).dropna()
+        mfe = (favorable[scored] / atr[scored]).replace([np.inf, -np.inf], np.nan).dropna()
         n = int(scored.sum())
         return {
             "n":               n,
@@ -56,6 +58,7 @@ def score_markers(df: pd.DataFrame, buy: pd.Series, sell: pd.Series,
             "hit":             round(float((move > 0).mean()), 3) if n else None,
             "median_move_pct": _median(move),
             "median_mae_atr":  _median(mae),
+            "median_mfe_atr":  _median(mfe),
         }
 
     base = window & complete

@@ -40,9 +40,32 @@ def test_serialize_shape(daily_bars):
     assert isinstance(candle["time"], int)
     assert candle["time"] == int(daily_bars.index[0].timestamp())
     assert candle["RSI_14"] is None                       # warm-up NaN → None
+    assert candle["TMA_ALIGN"] is None                    # warm-up masked → None
     assert isinstance(payload["candles"][-1]["RSI_14"], float)
     assert isinstance(payload["candles"][-1]["TMA_ALIGN"], int)
     json.dumps(payload)                                   # plain-JSON serialisable
+
+
+def test_triple_ma_registers_in_scorecard(daily_bars):
+    stats = IndicatorEngine(daily_bars).add_triple_ma().signal_stats(horizon=5)
+    assert "TMA" in stats
+    assert stats["TMA"]["horizon"] == 5
+
+
+def test_volume_delta_columns_doji_and_suffix(daily_bars):
+    import numpy as np
+    df = daily_bars.copy()
+    # Force a zero-range doji on the last bar.
+    df.iloc[-1, df.columns.get_loc("high")] = df.iloc[-1]["close"]
+    df.iloc[-1, df.columns.get_loc("low")] = df.iloc[-1]["close"]
+
+    engine = IndicatorEngine(df).add_volume_delta().add_volume_delta(cum_period=5)
+    keys = [m["key"] for m in engine._indicator_meta]
+    assert keys == ["VDELTA", "VDELTA_CUM", "VDELTA_2", "VDELTA_CUM_2"]
+    assert engine.df["VDELTA"].iloc[-1] == 0.0
+    assert np.isfinite(engine.df["VDELTA"]).all()
+    assert engine.df["VDELTA_CUM"].iloc[0] != engine.df["VDELTA_CUM"].iloc[0]  # NaN warm-up
+    assert np.isfinite(engine.df["VDELTA_CUM"].iloc[-1])
 
 
 # ── New indicators ────────────────────────────────────────────────────────────

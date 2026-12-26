@@ -93,6 +93,7 @@ INDICATORS = {
     "obv":    ("add_obv",     {"signal": _PERIOD}),
     "cmf":    ("add_cmf",     {"length": (int, 2, 500)}),
     "mrd":    ("add_market_regime", {}),
+    "vdelta": ("add_volume_delta",  {"cum_period": (int, 2, 200)}),
     "sig":    ("add_combo_signals", {"combo": (str, tuple(SIGNAL_RULES)),
                                      "anchor": (str, VWAP_ANCHORS)}),
 }
@@ -145,6 +146,7 @@ INDICATOR_PRESETS = {
     "uvb":    _combo("uvb", _i("vwap"), _i("adx"), _i("atr")),
     # ── Both markets ────────────────────────────────────────────────────────────
     "rdiv":   _combo("rdiv", _i("rsi"), _i("atr")),
+    "divs":   _combo("divs", _i("rsi"), _i("macd"), _i("obv"), _i("atr")),
 }
 
 # Display info for every preset — the one place the UI gets labels from.
@@ -186,6 +188,8 @@ PRESET_INFO = {
                "desc": "Break of the UTC-day VWAP band, ADX > 20, ATR rising"},
     "rdiv":   {"kind": "combo", "markets": _BOTH, "label": "RSI Divergence",           "tf": "1H, 1D",
                "desc": "Lower low + higher RSI low (and mirror), confirmed 3 bars after the swing"},
+    "divs":   {"kind": "combo", "markets": _BOTH, "label": "Divergence Scanner",       "tf": "1H, 1D",
+               "desc": "2-of-3 confirmed divergence across RSI, MACD, and OBV"},
 }
 
 
@@ -285,6 +289,12 @@ def get_chart(symbol: str):
         return jsonify({"error": "limit must be an integer"}), 400
     limit = max(1, min(limit, MAX_LIMIT))
 
+    try:
+        horizon = int(request.args.get("horizon", HORIZON_BARS))
+    except ValueError:
+        return jsonify({"error": "horizon must be an integer"}), 400
+    horizon = max(1, min(horizon, 100))
+
     warnings: list[str] = []
     raw_indicators = request.args.get("indicators")
     if preset in INDICATOR_PRESETS:
@@ -306,7 +316,7 @@ def get_chart(symbol: str):
         df = ds.get_bars(symbol, timeframe, limit=limit + WARMUP_BARS)
         engine, build_warnings = _build_engine(df, indicator_list, timeframe, symbol)
         # Scored before trimming: it needs the bars after each marker and a warm ATR.
-        stats = engine.signal_stats(horizon=HORIZON_BARS, last=limit)
+        stats = engine.signal_stats(horizon=horizon, last=limit)
         payload = engine.tail(limit).serialize()
         payload["stats"] = stats
         payload["warnings"] = warnings + build_warnings

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useChartData }  from "./hooks/useChartData";
 import { useWebSocket }  from "./hooks/useWebSocket";
 import { useRLSignals }  from "./hooks/useRLSignals";
@@ -6,32 +6,80 @@ import { useQuotes }     from "./hooks/useQuotes";
 import TradingChart      from "./components/TradingChart";
 import SymbolSearch      from "./components/SymbolSearch";
 import IndicatorPanel    from "./components/IndicatorPanel";
-import Toolbar           from "./components/Toolbar";
+import Toolbar, { TIMEFRAMES } from "./components/Toolbar";
 import RLAgentMetrics    from "./components/RLAgentMetrics";
 import MarketToggle      from "./components/MarketToggle";
 import SignalScorecard   from "./components/SignalScorecard";
 import { apiFetch }      from "./lib/api";
 import { useAuth }       from "./auth/AuthContext";
 import { sameSet }       from "./lib/indicators";
-import { marketOf, DEFAULT_MARKETS, formatVolume } from "./lib/markets";
+import { marketOf, DEFAULT_MARKETS } from "./lib/markets";
 
-const NO_SIGNALS = [];
-const SIGNALS_KEY = "tv.showSignals";
-const SYMBOL_KEY  = "tv.symbol";
+const NO_SIGNALS    = [];
+const SIGNALS_KEY   = "tv.showSignals";
+const SYMBOL_KEY    = "tv.symbol";
+const TF_KEY        = "tv.timeframe";
+const SCALE_KEY     = "tv.priceScale";
+const HORIZON_KEY   = "tv.scorecardHorizon";
+const VALID_TFS     = new Set(TIMEFRAMES.map(t => t.value));
+const VALID_SCALES  = new Set(["normal", "log", "pct"]);
+const VALID_HORIZONS = new Set([5, 10, 20]);
+
+const indicatorsKey = (m) => `tv.indicators.${m}`;
+const watchlistKey  = (m) => `tv.watchlist.${m}`;
 
 function readShowSignals() {
   try { return localStorage.getItem(SIGNALS_KEY) !== "0"; } catch { return true; }
 }
-
 function readSymbol() {
   try { return localStorage.getItem(SYMBOL_KEY) || "SPY"; } catch { return "SPY"; }
+}
+function readTimeframe() {
+  try {
+    const v = localStorage.getItem(TF_KEY);
+    return v && VALID_TFS.has(v) ? v : "1Day";
+  } catch { return "1Day"; }
+}
+function readScale() {
+  try {
+    const v = localStorage.getItem(SCALE_KEY);
+    return v && VALID_SCALES.has(v) ? v : "normal";
+  } catch { return "normal"; }
+}
+function readHorizon() {
+  try {
+    const v = Number(localStorage.getItem(HORIZON_KEY));
+    return VALID_HORIZONS.has(v) ? v : 10;
+  } catch { return 10; }
+}
+function readJsonList(key) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key));
+    return Array.isArray(raw) && raw.length ? raw : null;
+  } catch { return null; }
+}
+function readSavedIndicators(market) {
+  const list = readJsonList(indicatorsKey(market));
+  if (!list) return null;
+  return list.every(item => item && typeof item.fn === "string") ? list : null;
+}
+function readCustomWatchlists() {
+  return {
+    stocks: readJsonList(watchlistKey("stocks")),
+    crypto: readJsonList(watchlistKey("crypto")),
+  };
 }
 
 export default function App() {
   const [symbol,    setSymbol]    = useState(readSymbol);
-  const [timeframe, setTimeframe] = useState("1Day");
+  const [timeframe, setTimeframe] = useState(readTimeframe);
+  const [priceScaleMode, setPriceScaleMode] = useState(readScale);
+  const [horizon,   setHorizon]   = useState(readHorizon);
+  const [resetZoomNonce, setResetZoomNonce] = useState(0);
   const [markets,   setMarkets]   = useState(DEFAULT_MARKETS);
+  const [customWatchlists, setCustomWatchlists] = useState(readCustomWatchlists);
   const [allPresets, setPresets]  = useState([]);
+  const [indicatorSchemas, setIndicatorSchemas] = useState({});
   const [presetsReady, setPresetsReady] = useState(false);
   const [indicators, setIndicators] = useState([]);
   const [rlEnabled, setRlEnabled] = useState(false);
@@ -39,35 +87,110 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rlMetricsCollapsed, setRlMetricsCollapsed] = useState(false);
   const [dismissedWarningsKey, setDismissedWarningsKey] = useState("");
+  const searchRef = useRef(null);
   const { user, logout } = useAuth();
 
+  const market = marketOf(symbol);
 
-  // Presets (labels, descriptions, indicator lists) come from the backend once.
+  // Presets, markets, and indicator param schemas come from the backend once.
   useEffect(() => {
+    const initialMarket = marketOf(readSymbol());
     apiFetch("/api/presets")
       .then(res => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then(list => {
         setPresets(list);
-        const full = list.find(p => p.name === "full");
-        if (full) setIndicators(full.indicators);
+        const saved = readSavedIndicators(initialMarket);
+        if (saved) {
+          setIndicators(saved);
+        } else {
+          const full = list.find(p => p.name === "full");
+          if (full) setIndicators(full.indicators);
+        }
       })
       .catch(e => console.warn("[presets] failed to load:", e))
-      .finally(() => setPresetsReady(true));    // on failure the chart still loads (candles only)
+      .finally(() => setPresetsReady(true));
     apiFetch("/api/markets")
       .then(res => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then(setMarkets)
       .catch(e => console.warn("[markets] failed to load:", e));
+    apiFetch("/api/indicators")
+      .then(res => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then(body => setIndicatorSchemas(body?.params ?? {}))
+      .catch(e => console.warn("[indicators] failed to load:", e));
   }, []);
 
-  // The market follows the symbol (typing BTC-USD switches to crypto); the
-  // last symbol is remembered, so the market survives a reload too.
-  const market = marketOf(symbol);
+  // Persist user preferences.
   useEffect(() => {
     try { localStorage.setItem(SYMBOL_KEY, symbol); } catch { /* storage blocked */ }
   }, [symbol]);
-  const watchlist = markets[market]?.watchlist ?? [];
+  useEffect(() => {
+    try { localStorage.setItem(TF_KEY, timeframe); } catch { /* storage blocked */ }
+  }, [timeframe]);
+  useEffect(() => {
+    try { localStorage.setItem(SCALE_KEY, priceScaleMode); } catch { /* storage blocked */ }
+  }, [priceScaleMode]);
+  useEffect(() => {
+    try { localStorage.setItem(HORIZON_KEY, String(horizon)); } catch { /* storage blocked */ }
+  }, [horizon]);
+  useEffect(() => {
+    if (!presetsReady) return;
+    try { localStorage.setItem(indicatorsKey(market), JSON.stringify(indicators)); } catch { /* storage blocked */ }
+  }, [indicators, market, presetsReady]);
 
-  // Only the presets that make sense for this market (backend "markets" tag).
+  // Global keyboard shortcuts (ignored when typing inside inputs/selects).
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (e.key >= "1" && e.key <= "7") {
+        const tf = TIMEFRAMES[Number(e.key) - 1];
+        if (tf) setTimeframe(tf.value);
+      } else if (e.key.toLowerCase() === "l") {
+        setPriceScaleMode(m => (m === "log" ? "normal" : "log"));
+      } else if (e.key.toLowerCase() === "s") {
+        setShowSignals(on => {
+          const next = !on;
+          try { localStorage.setItem(SIGNALS_KEY, next ? "1" : "0"); } catch { /* storage blocked */ }
+          return next;
+        });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const defaultWatchlist = markets[market]?.watchlist ?? [];
+  const watchlist = customWatchlists[market] ?? defaultWatchlist;
+  const isCustomWatchlist = !!customWatchlists[market];
+
+  const handleAddSymbol = (sym) => {
+    if (!sym || watchlist.includes(sym)) return;
+    const next = [...watchlist, sym];
+    setCustomWatchlists(prev => ({ ...prev, [market]: next }));
+    try { localStorage.setItem(watchlistKey(market), JSON.stringify(next)); } catch { /* storage blocked */ }
+  };
+
+  const handleRemoveSymbol = (sym) => {
+    const next = watchlist.filter(s => s !== sym);
+    if (!next.length) return;
+    setCustomWatchlists(prev => ({ ...prev, [market]: next }));
+    try { localStorage.setItem(watchlistKey(market), JSON.stringify(next)); } catch { /* storage blocked */ }
+  };
+
+  const handleResetWatchlist = () => {
+    setCustomWatchlists(prev => ({ ...prev, [market]: null }));
+    try { localStorage.removeItem(watchlistKey(market)); } catch { /* storage blocked */ }
+  };
+
   const presets = useMemo(
     () => allPresets.filter(p => !p.markets || p.markets.includes(market)),
     [allPresets, market],
@@ -75,14 +198,16 @@ export default function App() {
 
   const handleMarketChange = (m) => {
     setSymbol(markets[m]?.default ?? DEFAULT_MARKETS[m].default);
-    // A combo from the other market would linger un-highlighted: reset to Full.
+    const saved = readSavedIndicators(m);
+    if (saved) {
+      setIndicators(saved);
+      return;
+    }
     const current = allPresets.find(p => sameSet(p.indicators, indicators));
     const full = allPresets.find(p => p.name === "full");
     if (current?.markets && !current.markets.includes(m) && full) setIndicators(full.indicators);
   };
 
-  // The highlighted preset is whichever one matches the active list exactly,
-  // so a manual edit clears it.
   const activePreset = useMemo(
     () => presets.find(p => sameSet(p.indicators, indicators))?.name ?? null,
     [presets, indicators],
@@ -100,26 +225,23 @@ export default function App() {
   };
 
   const rl = useRLSignals(symbol);
-  // Stable reference: a fresh [] each render would rebuild the chart every render.
   const rlSignals = useMemo(
     () => (rlEnabled && rl.data?.signals) || NO_SIGNALS,
     [rlEnabled, rl.data],
   );
 
-  const { data, loading, error, refetch } = useChartData(symbol, timeframe, indicators, presetsReady);
+  const { data, loading, error, refetch } = useChartData(symbol, timeframe, indicators, presetsReady, horizon);
   const { lastTick, streamStatus }        = useWebSocket(symbol, market);
   const rawQuotes                         = useQuotes(watchlist);
   const warnings = data?.warnings?.length ? data.warnings : null;
   const warningsKey = warnings ? JSON.stringify(warnings) : "";
   const showWarnings = !!warnings && warningsKey !== dismissedWarningsKey;
 
-  // Latest OHLCV from the last candle
   const latestCandle = useMemo(() => {
     if (!data?.candles?.length) return null;
     return data.candles[data.candles.length - 1];
   }, [data]);
 
-  // Overlay live tick onto the active symbol's quote without extra polling
   const quotes = useMemo(() => {
     if (!lastTick?.close || lastTick.symbol !== symbol) return rawQuotes;
     const base = rawQuotes[symbol];
@@ -128,7 +250,6 @@ export default function App() {
     return { ...rawQuotes, [symbol]: { price: lastTick.close, prevClose: prev, changePct } };
   }, [rawQuotes, lastTick, symbol, latestCandle]);
 
-  // prevClose = last fetched candle close; live ticks are compared against this
   const prevClose = latestCandle?.close ?? null;
 
   return (
@@ -138,7 +259,6 @@ export default function App() {
     >
       {/* ── Top bar ── */}
       <header className="flex items-center gap-3 px-3 py-2 bg-surface-1 border-b border-surface-2 shrink-0">
-        {/* Logo */}
         <div className="flex items-center gap-2 mr-2">
           <span className="text-accent-cyan text-base font-bold tracking-tighter">⬡ TRADEVIEW</span>
           <span className="text-[10px] text-surface-4 uppercase tracking-widest hidden sm:block">Personal</span>
@@ -146,34 +266,8 @@ export default function App() {
 
         <div className="h-4 w-px bg-surface-3" />
 
-        {/* Market + symbol search */}
         <MarketToggle market={market} markets={markets} onChange={handleMarketChange} />
-        <SymbolSearch value={symbol} onChange={setSymbol} popular={watchlist} />
-
-        {/* OHLCV readout */}
-        {latestCandle && (
-          <div className="hidden md:flex items-center gap-3 text-[11px] font-mono ml-2">
-            {[
-              ["O", latestCandle.open],
-              ["H", latestCandle.high],
-              ["L", latestCandle.low],
-              ["C", latestCandle.close],
-            ].map(([lbl, val]) => (
-              <span key={lbl} className="text-surface-4">
-                <span className="text-surface-3 mr-0.5">{lbl}</span>
-                <span className={lbl === "H" ? "text-accent-green" : lbl === "L" ? "text-accent-red" : "text-white"}>
-                  {val?.toFixed(2) ?? "—"}
-                </span>
-              </span>
-            ))}
-            {latestCandle.volume != null && (
-              <span className="text-surface-4">
-                <span className="text-surface-3 mr-0.5">V</span>
-                <span className="text-accent-yellow">{formatVolume(latestCandle.volume)}</span>
-              </span>
-            )}
-          </div>
-        )}
+        <SymbolSearch ref={searchRef} value={symbol} onChange={setSymbol} popular={watchlist} />
 
         <div className="ml-auto flex items-center gap-2">
           <button
@@ -202,7 +296,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* ── Toolbar (timeframe / preset) ── */}
+      {/* ── Toolbar (timeframe / scale / preset / controls) ── */}
       <Toolbar
         symbol={symbol}
         timeframe={timeframe}
@@ -212,6 +306,11 @@ export default function App() {
         streamStatus={streamStatus}
         market={market}
         prevClose={prevClose}
+        latestCandle={latestCandle}
+        quote={quotes[symbol]}
+        priceScaleMode={priceScaleMode}
+        onPriceScaleChange={setPriceScaleMode}
+        onResetZoom={() => setResetZoomNonce(n => n + 1)}
         onTimeframeChange={setTimeframe}
         onPresetChange={handlePresetChange}
         rl={{ enabled: rlEnabled, onToggle: setRlEnabled, loading: rl.loading, available: !!rl.data }}
@@ -221,8 +320,6 @@ export default function App() {
 
       {/* ── Main body ── */}
       <div className="flex flex-1 overflow-hidden">
-
-        {/* Chart area */}
         <main className="flex-1 overflow-auto relative bg-surface-0">
           {loading && (
             <div className="absolute inset-0 flex items-center justify-center z-10 bg-surface-0/80">
@@ -247,7 +344,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Dismissible backend warnings (unknown preset, rejected indicator params, etc.) */}
           {showWarnings && (
             <div className="relative z-20 flex items-start gap-2 px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/30 text-[11px] font-mono text-amber-300">
               <div className="flex-1 flex flex-wrap gap-x-4 gap-y-0.5">
@@ -265,7 +361,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Stays mounted while refetching (the spinner overlays it) so zoom survives */}
           {data && (
             <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
               <TradingChart
@@ -275,36 +370,42 @@ export default function App() {
                 showSignals={showSignals}
                 timeframe={data.timeframe}
                 viewKey={`${data.symbol}|${data.timeframe}`}
+                priceScaleMode={priceScaleMode}
+                resetZoomNonce={resetZoomNonce}
               />
             </div>
           )}
-          {data && showSignals && <SignalScorecard stats={data.stats} />}
+          {data && showSignals && (
+            <SignalScorecard stats={data.stats} horizon={horizon} onHorizonChange={setHorizon} />
+          )}
         </main>
 
-      {/* Sidebar: Indicators + RL Metrics */}
-      {sidebarOpen && (
-        <div className="flex" style={{ transition: "width 0.2s ease" }}>
-          {/* Indicators Panel */}
-          <aside className="w-52 bg-surface-1 border-l border-surface-2 overflow-y-auto shrink-0">
-            <IndicatorPanel
-              active={indicators}
-              onChange={setIndicators}
-              combos={combos}
-              symbol={symbol}
-              watchlist={watchlist}
-              quotes={quotes}
-              onSymbolChange={setSymbol}
+        {sidebarOpen && (
+          <div className="flex" style={{ transition: "width 0.2s ease" }}>
+            <aside className="w-52 bg-surface-1 border-l border-surface-2 overflow-y-auto shrink-0">
+              <IndicatorPanel
+                active={indicators}
+                onChange={setIndicators}
+                combos={combos}
+                symbol={symbol}
+                watchlist={watchlist}
+                quotes={quotes}
+                onSymbolChange={setSymbol}
+                indicatorSchemas={indicatorSchemas}
+                isCustomWatchlist={isCustomWatchlist}
+                onAddSymbol={handleAddSymbol}
+                onRemoveSymbol={handleRemoveSymbol}
+                onResetWatchlist={handleResetWatchlist}
+              />
+            </aside>
+
+            <RLAgentMetrics
+              metrics={rl.data}
+              isCollapsed={rlMetricsCollapsed}
+              onToggleCollapse={() => setRlMetricsCollapsed(!rlMetricsCollapsed)}
             />
-          </aside>
-      
-          {/* RL Agent P&L Panel */}
-          <RLAgentMetrics
-            metrics={rl.data}
-            isCollapsed={rlMetricsCollapsed}
-            onToggleCollapse={() => setRlMetricsCollapsed(!rlMetricsCollapsed)}
-          />
-        </div>
-      )}
+          </div>
+        )}
       </div>
 
       {/* ── Bottom ticker ── */}

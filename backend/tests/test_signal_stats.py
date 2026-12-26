@@ -37,12 +37,16 @@ def test_score_markers_counts_moves_and_drawdown(ramp):
     s = score_markers(ramp, buy, sell, horizon=10)
 
     assert s["horizon"] == 10
-    # Bar 20 → bar 30: 100 → 101 (+1%); worst low 100.1 - 0.5 → 0.4 ATR against.
-    assert s["buy"] == {"n": 1, "open": 1, "hit": 1.0, "median_move_pct": 1.0, "median_mae_atr": 0.4}
-    # Sell at 100.5 → 101.5: price rose, a miss; highest high 102.0 → 1.5 ATR against.
+    # Bar 20 → bar 30: 100 → 101 (+1%); worst low 100.1 - 0.5 → 0.4 ATR against; best high 101 + 0.5 → 1.5 ATR favorable.
+    assert s["buy"] == {
+        "n": 1, "open": 1, "hit": 1.0, "median_move_pct": 1.0,
+        "median_mae_atr": 0.4, "median_mfe_atr": 1.5,
+    }
+    # Sell at 100.5 → 101.5: price rose, a miss; highest high 102.0 → 1.5 ATR against; lowest low 100.1 → 0.4 ATR favorable.
     assert s["sell"]["n"] == 1 and s["sell"]["hit"] == 0.0
     assert s["sell"]["median_move_pct"] == pytest.approx(-1.0, abs=0.01)
     assert s["sell"]["median_mae_atr"] == 1.5
+    assert s["sell"]["median_mfe_atr"] == 0.4
     # 30 bars have a full window; closes rose on bars 11–29.
     assert s["base_up"] == pytest.approx(19 / 30, abs=1e-3)
 
@@ -50,7 +54,10 @@ def test_score_markers_counts_moves_and_drawdown(ramp):
 def test_score_markers_only_counts_the_window(ramp):
     buy, sell = _mask(ramp, 20, 35), _mask(ramp, 25)
     s = score_markers(ramp, buy, sell, horizon=10, last=12)     # rows 28–39
-    assert s["buy"] == {"n": 0, "open": 1, "hit": None, "median_move_pct": None, "median_mae_atr": None}
+    assert s["buy"] == {
+        "n": 0, "open": 1, "hit": None, "median_move_pct": None,
+        "median_mae_atr": None, "median_mfe_atr": None,
+    }
     assert s["sell"]["n"] == 0 and s["sell"]["open"] == 0
     assert s["base_up"] == 1.0                                  # rows 28, 29
 
@@ -119,3 +126,26 @@ def test_score_markers_clamps_negative_mae_to_zero():
     s = score_markers(up, _mask(up, 15), _mask(up), horizon=5)
     assert s["buy"]["n"] == 1
     assert s["buy"]["median_mae_atr"] == 0.0
+    assert s["buy"]["median_mfe_atr"] > 0.0
+
+
+def test_rdiv_handles_flat_double_bar_low_tie():
+    close = _divergence_close()
+    p2 = 30 + 5 + 8 + 12 - 1
+    # Duplicate the exact second swing low so two adjacent bars tie at the trough.
+    tied = close[:p2 + 1] + [close[p2]] + close[p2 + 1:]
+    df = _frame(tied)
+    out = combo_signals(df, "rdiv", anchor="rolling")
+    buys = np.flatnonzero(out["SIG_RDIV_BUY"].notna().to_numpy())
+    assert list(buys) == [p2 + 3]
+
+
+def test_chart_custom_horizon_and_bad_horizon(long_client):
+    client, _ = long_client
+    res = client.get("/api/chart/SPY?limit=200&preset=ttp&horizon=20")
+    assert res.status_code == 200
+    assert res.get_json()["stats"]["TTP"]["horizon"] == 20
+
+    bad = client.get("/api/chart/SPY?limit=200&preset=ttp&horizon=abc")
+    assert bad.status_code == 400
+    assert "horizon" in bad.get_json()["error"]

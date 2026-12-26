@@ -10,6 +10,7 @@ from indicators.custom.triple_ma import triple_ma
 from indicators.custom.regime    import market_regime, REGIME_COLORS
 from indicators.custom.combo_signals import combo_signals
 from indicators.custom.signal_stats import score_markers
+from indicators.custom.volume_delta import volume_delta
 
 
 class IndicatorEngine:
@@ -78,6 +79,7 @@ class IndicatorEngine:
         self._indicator_meta.append({"key": col, "type": "line", "pane": 1,
                                      "color": "#a78bfa", "label": f"RSI {length}",
                                      "levels": [{"value": 70, "color": "#ef4444"},
+                                                {"value": 50, "color": "#484f58"},
                                                 {"value": 30, "color": "#22c55e"}]})
         return self
 
@@ -93,7 +95,8 @@ class IndicatorEngine:
             self.df["MACD_HIST"   + sfx] = macd[hist_col]
             self._indicator_meta.append({"key": "MACD"        + sfx, "type": "line",      "pane": 2, "color": "#38bdf8", "label": "MACD"})
             self._indicator_meta.append({"key": "MACD_SIGNAL" + sfx, "type": "line",      "pane": 2, "color": "#fb923c", "label": "Signal"})
-            self._indicator_meta.append({"key": "MACD_HIST"   + sfx, "type": "histogram", "pane": 2, "color": "#6ee7b7", "label": "Hist"})
+            self._indicator_meta.append({"key": "MACD_HIST"   + sfx, "type": "histogram", "pane": 2,
+                                         "color": "#6ee7b7", "colorMode": "momentum4", "label": "Hist"})
         return self
 
     def add_atr(self, length: int = 14) -> "IndicatorEngine":
@@ -113,7 +116,9 @@ class IndicatorEngine:
             stoch_d_col = [c for c in stoch.columns if "STOCHd" in c][0]
             self.df["STOCH_K" + sfx] = stoch[stoch_k_col]
             self.df["STOCH_D" + sfx] = stoch[stoch_d_col]
-            self._indicator_meta.append({"key": "STOCH_K" + sfx, "type": "line", "pane": 4, "color": "#34d399", "label": "Stoch K"})
+            self._indicator_meta.append({"key": "STOCH_K" + sfx, "type": "line", "pane": 4, "color": "#34d399", "label": "Stoch K",
+                                         "levels": [{"value": 80, "color": "#ef4444"},
+                                                    {"value": 20, "color": "#22c55e"}]})
             self._indicator_meta.append({"key": "STOCH_D" + sfx, "type": "line", "pane": 4, "color": "#f87171", "label": "Stoch D"})
         return self
 
@@ -177,7 +182,7 @@ class IndicatorEngine:
         self.df[col] = ta.cmf(self.df["high"], self.df["low"], self.df["close"],
                               self.df["volume"].astype(float), length=length)
         self._indicator_meta.append({"key": col, "type": "histogram", "pane": 11,
-                                     "color": "#34d399", "label": f"CMF {length}",
+                                     "color": "#34d399", "colorMode": "sign", "label": f"CMF {length}",
                                      "levels": [{"value": 0, "color": "#8b949e"}]})
         return self
 
@@ -186,7 +191,7 @@ class IndicatorEngine:
         col = "VOL_MA" + self._suffix("VOL_MA")
         self.df[col] = ta.sma(self.df["volume"], length=20)
         self._indicator_meta.append({"key": "volume", "type": "histogram", "pane": 5,
-                                     "color": "#374151", "label": "Volume"})
+                                     "color": "#374151", "colorMode": "candle", "label": "Volume"})
         self._indicator_meta.append({"key": col,      "type": "line",      "pane": 5,
                                      "color": "#fbbf24", "label": "Vol MA 20"})
         return self
@@ -210,15 +215,18 @@ class IndicatorEngine:
         self._concat(result, sfx)
         self._indicator_meta.append({"key": "MOM_OSC"    + sfx, "type": "line",      "pane": 6, "color": "#c084fc", "label": "Mom Osc"})
         self._indicator_meta.append({"key": "MOM_SIGNAL" + sfx, "type": "line",      "pane": 6, "color": "#fb923c", "label": "Signal"})
-        self._indicator_meta.append({"key": "MOM_HIST"   + sfx, "type": "histogram", "pane": 6, "color": "#6ee7b7", "label": "Hist"})
+        self._indicator_meta.append({"key": "MOM_HIST"   + sfx, "type": "histogram", "pane": 6,
+                                     "color": "#6ee7b7", "colorMode": "momentum4", "label": "Hist"})
         return self
 
     def add_squeeze_momentum(self) -> "IndicatorEngine":
         sfx = self._suffix("SQZ_VAL")
         result = squeeze_momentum(self.df)
         self._concat(result, sfx)
-        self._indicator_meta.append({"key": "SQZ_VAL" + sfx, "type": "histogram", "pane": 7, "color": "#818cf8", "label": "Squeeze"})
-        self._indicator_meta.append({"key": "SQZ_ON"  + sfx, "type": "line",      "pane": 7, "color": "#ef4444", "label": "Sqz On"})
+        self._indicator_meta.append({"key": "SQZ_VAL" + sfx, "type": "histogram", "pane": 7,
+                                     "color": "#818cf8", "colorMode": "momentum4", "label": "Squeeze"})
+        self._indicator_meta.append({"key": "SQZ_ON"  + sfx, "type": "squeezeDots", "pane": 7,
+                                     "color": "#ef4444", "label": "Sqz"})
         return self
 
     def add_triple_ma(self, fast: int = 3, mid: int = 7, slow: int = 20) -> "IndicatorEngine":
@@ -232,7 +240,11 @@ class IndicatorEngine:
         self._indicator_meta.append({"key": f"TMA_{slow}{sfx}", "type": "line", "pane": 0, "color": "#bc8cff", "label": f"SMA {slow}"})
         self._indicator_meta.append({"key": "TMA_BUY"   + sfx,  "type": "scatter", "pane": 0, "color": "#3fb950", "label": "TMA Buy"})
         self._indicator_meta.append({"key": "TMA_SELL"  + sfx,  "type": "scatter", "pane": 0, "color": "#f85149", "label": "TMA Sell"})
-        self._indicator_meta.append({"key": "TMA_ALIGN" + sfx,  "type": "histogram", "pane": 8, "color": "#3fb950", "label": "TMA Align"})
+        self._indicator_meta.append({"key": "TMA_ALIGN" + sfx,  "type": "histogram", "pane": 8, "color": "#3fb950",
+                                     "label": "TMA Align",
+                                     "colorMap": {"1": "#3fb950", "-1": "#f85149", "0": "#484f58"},
+                                     "valueMap": {"1": "BULL", "-1": "BEAR", "0": "MIXED"}})
+        self._signal_cols.append((f"TMA{sfx}", f"TMA_BUY{sfx}", f"TMA_SELL{sfx}"))
 
         return self
 
@@ -241,7 +253,19 @@ class IndicatorEngine:
         sfx = self._suffix("MRD_REGIME")
         self._concat(market_regime(self.df), sfx)
         self._indicator_meta.append({"key": "MRD_REGIME" + sfx, "type": "histogram", "pane": 12,
-                                     "color": "#8b949e", "label": "Regime", "colorMap": REGIME_COLORS})
+                                     "color": "#8b949e", "label": "Regime", "colorMap": REGIME_COLORS,
+                                     "valueMap": {"1": "TREND UP", "-1": "TREND DN", "2": "HIGH VOL", "0": "RANGE"}})
+        return self
+
+    def add_volume_delta(self, cum_period: int = 20) -> "IndicatorEngine":
+        """OHLCV intrabar buying/selling pressure proxy + rolling cumulative delta."""
+        sfx = self._suffix("VDELTA")
+        self._concat(volume_delta(self.df, cum_period=cum_period), sfx)
+        self._indicator_meta.append({"key": "VDELTA" + sfx, "type": "histogram", "pane": 13,
+                                     "color": "#34d399", "colorMode": "sign", "label": "Vol Delta",
+                                     "levels": [{"value": 0, "color": "#8b949e"}]})
+        self._indicator_meta.append({"key": "VDELTA_CUM" + sfx, "type": "line", "pane": 13,
+                                     "color": "#38bdf8", "label": f"Cum Delta {cum_period}"})
         return self
 
     def add_combo_signals(self, combo: str, anchor: str = "session") -> "IndicatorEngine":
@@ -294,7 +318,10 @@ class IndicatorEngine:
     # ── Serialization ─────────────────────────────────────────────────────────
 
     def serialize(self) -> dict:
-        df = self.df.replace([np.inf, -np.inf], np.nan)
+        df = self.df.copy()
+        float_cols = df.select_dtypes(include="floating").columns
+        if len(float_cols):
+            df[float_cols] = df[float_cols].replace([np.inf, -np.inf], np.nan)
         df = df.reset_index()
 
         # Normalise timestamp to Unix seconds (int)

@@ -1,41 +1,63 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { hasInstance as listHas, sameInstance } from "../lib/indicators";
 
-// ── Static config ─────────────────────────────────────────────────────────────
+// ── Static display metadata (param min/max/type hydrated from /api/indicators) ──
 
-// Source of truth for param minimums is INDICATORS in backend/app.py.
-const AVAILABLE = [
-  { fn: "ema",    label: "EMA",               params: [{ key: "length", label: "Period", default: 20 }] },
-  { fn: "sma",    label: "SMA",               params: [{ key: "length", label: "Period", default: 20 }] },
-  { fn: "bbands", label: "Bollinger Bands",   params: [] },
-  { fn: "rsi",    label: "RSI",               params: [{ key: "length", label: "Period", default: 14, min: 2 }] },
-  { fn: "macd",   label: "MACD",              params: [] },
-  { fn: "atr",    label: "ATR",               params: [{ key: "length", label: "Period", default: 14 }] },
-  { fn: "stoch",  label: "Stochastic",        params: [] },
-  { fn: "vwap",   label: "VWAP Band",         params: [{ key: "std_mult", label: "Std ×", default: 2, int: false }] },
-  { fn: "mom",    label: "Mom Oscillator",    params: [{ key: "period",  label: "Period", default: 14, min: 2 }] },
-  { fn: "sqz",    label: "Squeeze Mom",       params: [] },
-  { fn: "vol",    label: "Volume Profile",    params: [] },
-  { fn: "tma",    label: "Triple MA",         params: [
-    { key: "fast",  label: "Fast",  default: 3  },
-    { key: "mid",   label: "Mid",   default: 7  },
-    { key: "slow",  label: "Slow",  default: 20 },
-  ]},
-  { fn: "adx",    label: "ADX / DMI",         params: [{ key: "length", label: "Period", default: 14, min: 2 }] },
-  { fn: "kc",     label: "Keltner Channel",   params: [
-    { key: "length", label: "Period", default: 20, min: 2 },
-    { key: "scalar", label: "ATR ×",  default: 1.5, int: false },
-  ]},
-  { fn: "mfi",    label: "Money Flow Index",  params: [{ key: "length", label: "Period", default: 14, min: 2 }] },
-  { fn: "obv",    label: "OBV",               params: [] },
-  { fn: "cmf",    label: "Chaikin Money Flow", params: [{ key: "length", label: "Period", default: 20, min: 2 }] },
-  { fn: "mrd",    label: "Market Regime",     params: [] },
+const BASE_INDICATORS = [
+  { fn: "ema",    label: "EMA" },
+  { fn: "sma",    label: "SMA" },
+  { fn: "bbands", label: "Bollinger Bands" },
+  { fn: "rsi",    label: "RSI" },
+  { fn: "macd",   label: "MACD" },
+  { fn: "atr",    label: "ATR" },
+  { fn: "stoch",  label: "Stochastic" },
+  { fn: "vwap",   label: "VWAP Band" },
+  { fn: "mom",    label: "Mom Oscillator" },
+  { fn: "sqz",    label: "Squeeze Mom" },
+  { fn: "vol",    label: "Volume Profile" },
+  { fn: "tma",    label: "Triple MA" },
+  { fn: "adx",    label: "ADX / DMI" },
+  { fn: "kc",     label: "Keltner Channel" },
+  { fn: "mfi",    label: "Money Flow Index" },
+  { fn: "obv",    label: "OBV" },
+  { fn: "cmf",    label: "Chaikin Money Flow" },
+  { fn: "mrd",    label: "Market Regime" },
+  { fn: "vdelta", label: "Volume Delta" },
 ];
 
-// Combo BUY/SELL markers are added with their combo, not from a group list.
+// Human labels & defaults for params exposed by /api/indicators.
+const PARAM_META = {
+  length:     { label: "Period",   default: 20 },
+  std:        { label: "Std ×",    default: 2.0 },
+  std_mult:   { label: "Std ×",    default: 2.0 },
+  scalar:     { label: "ATR ×",    default: 1.5 },
+  fast:       { label: "Fast",     default: 12 },
+  mid:        { label: "Mid",      default: 7 },
+  slow:       { label: "Slow",     default: 26 },
+  signal:     { label: "Signal",   default: 9 },
+  k:          { label: "K",        default: 14 },
+  d:          { label: "D",        default: 3 },
+  smooth_k:   { label: "Smooth K", default: 3 },
+  period:     { label: "Period",   default: 14 },
+  smooth:     { label: "Smooth",   default: 3 },
+  cum_period: { label: "Cum Bars", default: 20 },
+  anchor:     { label: "Anchor",   default: "" },
+};
+
+// Per-indicator default overrides where generic PARAM_META differs.
+const FN_DEFAULTS = {
+  rsi:    { length: 14 },
+  atr:    { length: 14 },
+  adx:    { length: 14 },
+  mfi:    { length: 14 },
+  tma:    { fast: 3, mid: 7, slow: 20 },
+  obv:    { signal: 21 },
+  vwap:   { std_mult: 2, period: 20 },
+  vdelta: { cum_period: 20 },
+};
+
 const SIGNAL_LABEL = "Signals";
 
-// Short pill text for an indicator inside a combo card.
 function pillText(ind) {
   if (ind.fn === "sig") return "SIG";
   const vals = Object.values(ind.kwargs ?? {});
@@ -43,23 +65,93 @@ function pillText(ind) {
 }
 
 const GROUPS = [
-  { key: "ma",         label: "Moving Averages", fns: ["ema", "sma", "tma"]                      },
+  { key: "ma",         label: "Moving Averages", fns: ["ema", "sma", "tma"] },
   { key: "osc",        label: "Oscillators",     fns: ["rsi", "macd", "stoch", "mom", "sqz", "mfi"] },
-  { key: "trend",      label: "Trend & Regime",  fns: ["adx", "mrd"]                             },
-  { key: "volatility", label: "Volatility",      fns: ["atr", "bbands", "kc"]                    },
-  { key: "volume",     label: "Volume",          fns: ["vwap", "vol", "obv", "cmf"]              },
+  { key: "trend",      label: "Trend & Regime",  fns: ["adx", "mrd"] },
+  { key: "volatility", label: "Volatility",      fns: ["atr", "bbands", "kc"] },
+  { key: "volume",     label: "Volume",          fns: ["vwap", "vol", "obv", "cmf", "vdelta"] },
 ];
+
+function buildParamList(fn, schemaObj) {
+  if (!schemaObj) return [];
+  const fnDefs = FN_DEFAULTS[fn] ?? {};
+  return Object.entries(schemaObj).map(([key, spec]) => {
+    const meta = PARAM_META[key] ?? { label: key, default: spec.min ?? 1 };
+    const def = fnDefs[key] ?? meta.default;
+    if (spec.type === "choice") {
+      return { key, label: meta.label, type: "choice", values: spec.values ?? [], default: "" };
+    }
+    return {
+      key,
+      label: meta.label,
+      type: spec.type === "float" ? "float" : "int",
+      min: spec.min ?? (spec.type === "float" ? 0.1 : 1),
+      max: spec.max ?? 500,
+      default: def,
+    };
+  });
+}
+
+// ── Inline param form ─────────────────────────────────────────────────────────
+
+function ParamEditor({ title, paramList, values, onChange, onSubmit, onCancel, submitLabel }) {
+  return (
+    <div className="mx-2 my-1 bg-surface-2 border border-surface-3 rounded p-2">
+      {title && <p className="text-[10px] font-mono text-accent-cyan mb-1.5">{title}</p>}
+      {paramList.map(p => (
+        <div key={p.key} className="mb-1.5">
+          <label className="text-[9px] text-surface-4 block mb-0.5">{p.label}</label>
+          {p.type === "choice" ? (
+            <select
+              value={values[p.key] ?? ""}
+              onChange={e => onChange(p.key, e.target.value)}
+              className="w-full bg-surface-1 border border-surface-3 rounded px-1.5 py-0.5 text-[11px] font-mono text-white outline-none focus:border-accent-cyan"
+            >
+              <option value="">auto</option>
+              {p.values.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+          ) : (
+            <input
+              type="number"
+              value={values[p.key] ?? p.default}
+              min={p.min}
+              max={p.max}
+              step={p.type === "float" ? 0.1 : 1}
+              onChange={e => onChange(p.key, e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter") onSubmit();
+                if (e.key === "Escape") onCancel();
+              }}
+              className="w-full bg-surface-1 border border-surface-3 rounded px-1.5 py-0.5 text-[11px] font-mono text-white outline-none focus:border-accent-cyan"
+            />
+          )}
+        </div>
+      ))}
+      <div className="flex gap-1.5 mt-1.5">
+        <button
+          onClick={onSubmit}
+          className="flex-1 bg-accent-cyan text-surface-0 text-[10px] font-mono font-bold py-0.5 rounded hover:opacity-90"
+        >
+          {submitLabel}
+        </button>
+        <button
+          onClick={onCancel}
+          className="flex-1 bg-surface-3 text-surface-4 text-[10px] font-mono py-0.5 rounded hover:text-white"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
 
 // ── Accordion section ─────────────────────────────────────────────────────────
 
-function Section({ label, count, isOpen, onToggle, children }) {
+function Section({ label, count, isOpen, onToggle, action, children }) {
   return (
     <div className="border-b border-surface-2">
-      <button
-        onClick={onToggle}
-        className="w-full flex items-center justify-between px-2 py-2 hover:bg-surface-2 transition-colors group"
-      >
-        <div className="flex items-center gap-1.5">
+      <div className="flex items-center justify-between px-2 py-2 hover:bg-surface-2 transition-colors group">
+        <button onClick={onToggle} className="flex-1 flex items-center gap-1.5 text-left min-w-0">
           <span
             className={`text-[8px] text-surface-4 transition-transform duration-150 inline-block leading-none ${
               isOpen ? "rotate-90" : ""
@@ -67,16 +159,19 @@ function Section({ label, count, isOpen, onToggle, children }) {
           >
             ▸
           </span>
-          <span className="text-[10px] font-mono uppercase tracking-widest text-surface-4 group-hover:text-white transition-colors">
+          <span className="text-[10px] font-mono uppercase tracking-widest text-surface-4 group-hover:text-white transition-colors truncate">
             {label}
           </span>
+        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {action}
+          {count > 0 && (
+            <span className="text-[9px] font-mono px-1.5 py-0.5 bg-accent-cyan/10 text-accent-cyan rounded">
+              {count}
+            </span>
+          )}
         </div>
-        {count > 0 && (
-          <span className="text-[9px] font-mono px-1.5 py-0.5 bg-accent-cyan/10 text-accent-cyan rounded">
-            {count}
-          </span>
-        )}
-      </button>
+      </div>
       {isOpen && <div className="pb-1">{children}</div>}
     </div>
   );
@@ -84,9 +179,17 @@ function Section({ label, count, isOpen, onToggle, children }) {
 
 // ── Panel ─────────────────────────────────────────────────────────────────────
 
-export default function IndicatorPanel({ active, onChange, combos = [], symbol, watchlist = [], quotes = {}, onSymbolChange }) {
-  const [adding,   setAdding]   = useState(null);
-  const [params,   setParams]   = useState({});
+export default function IndicatorPanel({
+  active, onChange, combos = [], symbol, watchlist = [], quotes = {},
+  onSymbolChange, indicatorSchemas = {}, isCustomWatchlist = false,
+  onAddSymbol, onRemoveSymbol, onResetWatchlist,
+}) {
+  const [addingFn, setAddingFn] = useState(null);
+  const [addParams, setAddParams] = useState({});
+  const [editingIdx, setEditingIdx] = useState(null);
+  const [editParams, setEditParams] = useState({});
+  const [addingSymbol, setAddingSymbol] = useState(false);
+  const [newTicker, setNewTicker] = useState("");
   const [sections, setSections] = useState({
     watchlist:  true,
     active:     true,
@@ -98,13 +201,20 @@ export default function IndicatorPanel({ active, onChange, combos = [], symbol, 
     volume:     false,
   });
 
+  const available = useMemo(
+    () => BASE_INDICATORS.map(item => ({
+      ...item,
+      params: buildParamList(item.fn, indicatorSchemas?.[item.fn]),
+    })),
+    [indicatorSchemas],
+  );
+
   const toggle = (key) => setSections(prev => ({ ...prev, [key]: !prev[key] }));
 
-  // ── Indicator helpers ───────────────────────────────────────────────────────
+  // ── Helpers ─────────────────────────────────────────────────────────────────
 
-  const hasInstance  = (ind) => listHas(active, ind);
-  const hasAnyOf     = (fn)  => active.some(a => a.fn === fn);
-
+  const hasInstance = (ind) => listHas(active, ind);
+  const hasAnyOf    = (fn)  => active.some(a => a.fn === fn);
   const isComboActive = (combo) => combo.indicators.every(hasInstance);
 
   const handleLoadCombo = (combo) => {
@@ -119,39 +229,78 @@ export default function IndicatorPanel({ active, onChange, combos = [], symbol, 
     if (!hasInstance(ind)) onChange([...active, ind]);
   };
 
-  const handleAdd = (indicator) => {
-    if (indicator.params.length === 0) {
-      addInstance({ fn: indicator.fn, kwargs: {} });
-    } else {
-      const defaults = {};
-      indicator.params.forEach(p => { defaults[p.key] = p.default; });
-      setParams(defaults);
-      setAdding(indicator);
-    }
-  };
-
-  // Remove exactly one row (by position), never every indicator sharing its fn.
-  const handleRemoveAt   = (index) => onChange(active.filter((_, i) => i !== index));
-  // Parameterless indicators can only be active once, so removing by fn is exact.
-  const handleRemoveFn   = (fn)    => onChange(active.filter(a => a.fn !== fn));
-
-  // Empty or invalid inputs fall back to the default; periods respect backend minimums (INDICATORS in backend/app.py).
-  const cleanParams = (indicator, raw) => {
+  const cleanParams = (paramList, raw) => {
     const out = {};
-    for (const p of indicator.params) {
-      const minVal = p.min ?? (p.int === false ? 0.1 : 1);
+    for (const p of paramList) {
+      if (p.type === "choice") {
+        const val = raw[p.key];
+        if (val && p.values.includes(val)) out[p.key] = val;
+        continue;
+      }
       let v = Number(raw[p.key]);
-      if (!Number.isFinite(v) || v < minVal) v = p.default;
-      out[p.key] = p.int === false ? v : Math.max(minVal, Math.round(v));
+      if (!Number.isFinite(v) || v < p.min || v > p.max) v = p.default;
+      out[p.key] = p.type === "float" ? v : Math.max(p.min, Math.min(p.max, Math.round(v)));
     }
     return out;
   };
 
-  const handleConfirmAdd = () => {
-    if (!adding) return;
-    addInstance({ fn: adding.fn, kwargs: cleanParams(adding, params) });
-    setAdding(null);
-    setParams({});
+  const handleAdd = (indicator) => {
+    if (indicator.params.length === 0) {
+      addInstance({ fn: indicator.fn, kwargs: {} });
+      return;
+    }
+    if (addingFn === indicator.fn) {
+      setAddingFn(null);
+      return;
+    }
+    const defaults = {};
+    indicator.params.forEach(p => { defaults[p.key] = p.default; });
+    setAddParams(defaults);
+    setAddingFn(indicator.fn);
+    setEditingIdx(null);
+  };
+
+  const handleConfirmAdd = (indicator) => {
+    addInstance({ fn: indicator.fn, kwargs: cleanParams(indicator.params, addParams) });
+    setAddingFn(null);
+    setAddParams({});
+  };
+
+  const handleStartEdit = (idx, ind) => {
+    const meta = available.find(a => a.fn === ind.fn);
+    if (!meta || meta.params.length === 0) return;
+    if (editingIdx === idx) {
+      setEditingIdx(null);
+      return;
+    }
+    const initial = {};
+    meta.params.forEach(p => { initial[p.key] = ind.kwargs?.[p.key] ?? p.default; });
+    setEditParams(initial);
+    setEditingIdx(idx);
+    setAddingFn(null);
+  };
+
+  const handleConfirmEdit = (idx, meta) => {
+    const updated = { fn: meta.fn, kwargs: cleanParams(meta.params, editParams) };
+    const duplicate = active.some((a, i) => i !== idx && sameInstance(a, updated));
+    if (!duplicate) {
+      onChange(active.map((a, i) => (i === idx ? updated : a)));
+    }
+    setEditingIdx(null);
+    setEditParams({});
+  };
+
+  const handleRemoveAt = (index) => {
+    if (editingIdx === index) setEditingIdx(null);
+    onChange(active.filter((_, i) => i !== index));
+  };
+  const handleRemoveFn = (fn) => onChange(active.filter(a => a.fn !== fn));
+
+  const submitNewTicker = () => {
+    const sym = newTicker.trim().toUpperCase();
+    if (sym) onAddSymbol?.(sym);
+    setNewTicker("");
+    setAddingSymbol(false);
   };
 
   // ── Render ──────────────────────────────────────────────────────────────────
@@ -165,38 +314,97 @@ export default function IndicatorPanel({ active, onChange, combos = [], symbol, 
         count={watchlist.length}
         isOpen={sections.watchlist}
         onToggle={() => toggle("watchlist")}
+        action={
+          <div className="flex items-center gap-1">
+            {isCustomWatchlist && onResetWatchlist && (
+              <button
+                onClick={onResetWatchlist}
+                title="Reset watchlist to defaults"
+                className="text-[9px] font-mono text-surface-4 hover:text-accent-cyan px-1"
+              >
+                ↺
+              </button>
+            )}
+            {onAddSymbol && (
+              <button
+                onClick={() => {
+                  setSections(prev => ({ ...prev, watchlist: true }));
+                  setAddingSymbol(v => !v);
+                }}
+                title="Add ticker to watchlist"
+                className="text-[11px] font-mono text-surface-4 hover:text-accent-cyan px-1 leading-none"
+              >
+                +
+              </button>
+            )}
+          </div>
+        }
       >
+        {addingSymbol && (
+          <div className="flex items-center gap-1 px-2 py-1">
+            <input
+              autoFocus
+              value={newTicker}
+              onChange={e => setNewTicker(e.target.value.toUpperCase())}
+              onKeyDown={e => {
+                if (e.key === "Enter") submitNewTicker();
+                if (e.key === "Escape") { setAddingSymbol(false); setNewTicker(""); }
+              }}
+              placeholder="TICKER"
+              className="flex-1 min-w-0 bg-surface-2 border border-surface-3 rounded px-1.5 py-0.5 text-[10px] font-mono text-accent-cyan outline-none focus:border-accent-cyan"
+            />
+            <button
+              onClick={submitNewTicker}
+              className="text-[10px] font-mono text-accent-cyan hover:text-white px-1"
+            >
+              Add
+            </button>
+          </div>
+        )}
         {watchlist.map(ticker => {
           const q = quotes[ticker];
           const pctColor = q ? (q.changePct >= 0 ? "text-accent-green" : "text-accent-red") : "";
           return (
-            <button
+            <div
               key={ticker}
-              onClick={() => onSymbolChange?.(ticker)}
-              className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors ${
+              className={`group/wl flex items-center justify-between gap-1 px-3 py-1.5 transition-colors ${
                 symbol === ticker
                   ? "text-accent-cyan bg-surface-2"
                   : "text-surface-4 hover:bg-surface-2 hover:text-white"
               }`}
             >
-              <span className="flex items-center gap-1.5 min-w-0">
-                {symbol === ticker && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent-cyan shrink-0" />
-                )}
-                <span className="text-[11px] font-mono">{ticker}</span>
-              </span>
-              {q && (
-                <span className="flex items-center gap-1.5 text-[10px] font-mono shrink-0">
-                  <span className="text-white/80">{q.price.toFixed(q.price >= 1000 ? 0 : 2)}</span>
-                  <span className={pctColor}>{q.changePct >= 0 ? "+" : ""}{q.changePct.toFixed(1)}%</span>
+              <button
+                onClick={() => onSymbolChange?.(ticker)}
+                className="flex-1 flex items-center justify-between gap-2 text-left min-w-0"
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  {symbol === ticker && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent-cyan shrink-0" />
+                  )}
+                  <span className="text-[11px] font-mono truncate">{ticker}</span>
                 </span>
+                {q && (
+                  <span className="flex items-center gap-1 text-[10px] font-mono shrink-0">
+                    <span className="text-white/80">{q.price.toFixed(q.price >= 1000 ? 0 : 2)}</span>
+                    <span className={pctColor}>{q.changePct >= 0 ? "+" : ""}{q.changePct.toFixed(1)}%</span>
+                  </span>
+                )}
+              </button>
+              {onRemoveSymbol && watchlist.length > 1 && (
+                <button
+                  onClick={() => onRemoveSymbol(ticker)}
+                  title={`Remove ${ticker}`}
+                  className="text-[9px] text-surface-4 hover:text-accent-red opacity-0 group-hover/wl:opacity-100 transition-opacity shrink-0"
+                >
+                  ✕
+                </button>
               )}
-            </button>
+            </div>
           );
         })}
       </Section>
 
-      {/* ── Active ─────────────────────────────────────────────────────────── */}
+      {/* ── Active (click parameterized rows to edit inline) ───────────────── */}
       <Section
         label="Active"
         count={active.length}
@@ -207,25 +415,41 @@ export default function IndicatorPanel({ active, onChange, combos = [], symbol, 
           <p className="text-[10px] text-surface-4 px-4 py-2">Nothing loaded</p>
         ) : (
           active.map((ind, i) => {
-            const meta    = ind.fn === "sig" ? { label: SIGNAL_LABEL } : AVAILABLE.find(a => a.fn === ind.fn);
-            const kwVals  = Object.values(ind.kwargs || {});
-            const suffix  = kwVals.length ? ` · ${kwVals.join(", ")}` : "";
+            const meta = ind.fn === "sig" ? { label: SIGNAL_LABEL, params: [] } : available.find(a => a.fn === ind.fn);
+            const kwVals = Object.values(ind.kwargs || {});
+            const suffix = kwVals.length ? ` · ${kwVals.join(", ")}` : "";
+            const editable = meta?.params?.length > 0;
             return (
-              <div
-                key={`${ind.fn}-${i}`}
-                className="flex items-center justify-between px-4 py-1.5 group/row hover:bg-surface-2 transition-colors"
-              >
-                <span className="text-[11px] font-mono text-accent-cyan">
-                  {meta?.label || ind.fn.toUpperCase()}
-                  {suffix && <span className="text-surface-4">{suffix}</span>}
-                </span>
-                <button
-                  onClick={() => handleRemoveAt(i)}
-                  title="Remove"
-                  className="text-[10px] text-surface-4 hover:text-accent-red opacity-0 group-hover/row:opacity-100 transition-opacity"
-                >
-                  ✕
-                </button>
+              <div key={`${ind.fn}-${i}`}>
+                <div className="flex items-center justify-between px-4 py-1.5 group/row hover:bg-surface-2 transition-colors">
+                  <button
+                    onClick={() => editable && handleStartEdit(i, ind)}
+                    title={editable ? "Click to edit parameters" : undefined}
+                    className={`flex-1 text-left text-[11px] font-mono text-accent-cyan truncate ${
+                      editable ? "cursor-pointer hover:underline" : "cursor-default"
+                    }`}
+                  >
+                    {meta?.label || ind.fn.toUpperCase()}
+                    {suffix && <span className="text-surface-4">{suffix}</span>}
+                  </button>
+                  <button
+                    onClick={() => handleRemoveAt(i)}
+                    title="Remove"
+                    className="text-[10px] text-surface-4 hover:text-accent-red opacity-0 group-hover/row:opacity-100 transition-opacity ml-1"
+                  >
+                    ✕
+                  </button>
+                </div>
+                {editingIdx === i && editable && (
+                  <ParamEditor
+                    paramList={meta.params}
+                    values={editParams}
+                    onChange={(k, v) => setEditParams(prev => ({ ...prev, [k]: v }))}
+                    onSubmit={() => handleConfirmEdit(i, meta)}
+                    onCancel={() => setEditingIdx(null)}
+                    submitLabel="Save"
+                  />
+                )}
               </div>
             );
           })
@@ -289,9 +513,9 @@ export default function IndicatorPanel({ active, onChange, combos = [], symbol, 
         </div>
       </Section>
 
-      {/* ── Indicator groups ────────────────────────────────────────────────── */}
+      {/* ── Indicator groups (inline param form under clicked row) ─────────── */}
       {GROUPS.map(group => {
-        const groupInds   = AVAILABLE.filter(a => group.fns.includes(a.fn));
+        const groupInds   = available.filter(a => group.fns.includes(a.fn));
         const activeCount = active.filter(a => group.fns.includes(a.fn)).length;
         return (
           <Section
@@ -303,69 +527,42 @@ export default function IndicatorPanel({ active, onChange, combos = [], symbol, 
           >
             {groupInds.map(ind => {
               const on = hasAnyOf(ind.fn);
-              // Indicators with parameters can be added several times (EMA 9 + EMA 21),
-              // so their row always offers "+"; remove individual ones from Active.
               const canRemove = on && ind.params.length === 0;
               return (
-                <div
-                  key={ind.fn}
-                  className="flex items-center justify-between px-4 py-1.5 group/item hover:bg-surface-2 transition-colors"
-                >
-                  <span className={`text-[11px] font-mono ${on ? "text-accent-cyan" : "text-surface-4"}`}>
-                    {ind.label}
-                  </span>
-                  <button
-                    onClick={() => canRemove ? handleRemoveFn(ind.fn) : handleAdd(ind)}
-                    title={canRemove ? "Remove" : on ? "Add another" : "Add"}
-                    className={`text-[10px] font-mono transition-colors ${
-                      canRemove
-                        ? "text-surface-4 hover:text-accent-red opacity-0 group-hover/item:opacity-100"
-                        : "text-surface-4 hover:text-accent-cyan"
-                    }`}
-                  >
-                    {canRemove ? "✕" : "+"}
-                  </button>
+                <div key={ind.fn}>
+                  <div className="flex items-center justify-between px-4 py-1.5 group/item hover:bg-surface-2 transition-colors">
+                    <span className={`text-[11px] font-mono ${on ? "text-accent-cyan" : "text-surface-4"}`}>
+                      {ind.label}
+                    </span>
+                    <button
+                      onClick={() => canRemove ? handleRemoveFn(ind.fn) : handleAdd(ind)}
+                      title={canRemove ? "Remove" : on ? "Add another" : "Add"}
+                      className={`text-[10px] font-mono transition-colors ${
+                        canRemove
+                          ? "text-surface-4 hover:text-accent-red opacity-0 group-hover/item:opacity-100"
+                          : "text-surface-4 hover:text-accent-cyan"
+                      }`}
+                    >
+                      {canRemove ? "✕" : "+"}
+                    </button>
+                  </div>
+                  {addingFn === ind.fn && (
+                    <ParamEditor
+                      title={ind.label}
+                      paramList={ind.params}
+                      values={addParams}
+                      onChange={(k, v) => setAddParams(prev => ({ ...prev, [k]: v }))}
+                      onSubmit={() => handleConfirmAdd(ind)}
+                      onCancel={() => { setAddingFn(null); setAddParams({}); }}
+                      submitLabel="Add"
+                    />
+                  )}
                 </div>
               );
             })}
           </Section>
         );
       })}
-
-      {/* ── Param input modal ───────────────────────────────────────────────── */}
-      {adding && (
-        <div className="mx-2 mt-2 mb-2 bg-surface-2 border border-surface-3 rounded p-3">
-          <p className="text-[11px] font-mono text-accent-cyan mb-2">{adding.label}</p>
-          {adding.params.map(p => (
-            <div key={p.key} className="mb-2">
-              <label className="text-[10px] text-surface-4 block mb-1">{p.label}</label>
-              <input
-                type="number"
-                value={params[p.key] ?? p.default}
-                min={p.min ?? (p.int === false ? 0.1 : 1)}
-                step={p.int === false ? 0.1 : 1}
-                onChange={e => setParams(prev => ({ ...prev, [p.key]: e.target.value }))}
-                className="w-full bg-surface-1 border border-surface-3 rounded px-2 py-1 text-xs font-mono text-white outline-none focus:border-accent-cyan"
-              />
-            </div>
-          ))}
-          <div className="flex gap-2 mt-2">
-            <button
-              onClick={handleConfirmAdd}
-              className="flex-1 bg-accent-cyan text-surface-0 text-[11px] font-mono py-1 rounded hover:opacity-90"
-            >
-              Add
-            </button>
-            <button
-              onClick={() => { setAdding(null); setParams({}); }}
-              className="flex-1 bg-surface-3 text-surface-4 text-[11px] font-mono py-1 rounded hover:opacity-90"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-
     </div>
   );
 }

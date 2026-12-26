@@ -58,7 +58,7 @@ def triple_ma(
     result[f"TMA_{fast}"]  = sma_fast
     result[f"TMA_{mid}"]   = sma_mid
     result[f"TMA_{slow}"]  = sma_slow
-    result["TMA_ALIGN"]    = align
+    result["TMA_ALIGN"]    = pd.Series(align, index=df.index, dtype="Int64").where(sma_slow.notna())
     result["TMA_BUY"]      = np.where(buy_signal,  close, np.nan)
     result["TMA_SELL"]     = np.where(sell_signal, close, np.nan)
     return result

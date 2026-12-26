@@ -23,8 +23,11 @@ export default function ExitControls({ enabled, onToggle, loading, unavailable }
       </button>
 
       {enabled && unavailable && !loading && (
-        <span className="text-[9px] text-accent-red font-bold animate-pulse" title="No RL export for this symbol">
-          404
+        <span
+          className="text-[9px] text-surface-4 font-mono px-1 rounded bg-surface-3"
+          title="No RL model export for this symbol"
+        >
+          N/A
         </span>
       )}
     </div>

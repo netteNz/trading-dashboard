@@ -2,11 +2,9 @@ import { useState, useEffect, useCallback, useRef } from "react";
 
 import { apiFetch } from "../lib/api";
 
-const BASE = "";  // same origin: Vite proxy in dev, Flask in the container
-
 // `enabled` holds the first fetch until the indicator list is known (otherwise
 // the first load fetched once with [] and again with the preset).
-export function useChartData(symbol, timeframe, indicators, enabled = true) {
+export function useChartData(symbol, timeframe, indicators, enabled = true, horizon = 10) {
   const [data,    setData]    = useState(null);
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState(null);
@@ -25,7 +23,7 @@ export function useChartData(symbol, timeframe, indicators, enabled = true) {
     setError(null);
 
     try {
-      const url = `${BASE}/api/chart/${symbol}?tf=${timeframe}&limit=600&indicators=${encodeURIComponent(indicatorsJson)}`;
+      const url = `/api/chart/${symbol}?tf=${timeframe}&limit=600&horizon=${horizon}&indicators=${encodeURIComponent(indicatorsJson)}`;
       const res = await apiFetch(url, { signal: abortRef.current.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
@@ -37,7 +35,7 @@ export function useChartData(symbol, timeframe, indicators, enabled = true) {
     } finally {
       setLoading(false);
     }
-  }, [symbol, timeframe, indicatorsJson, enabled]);
+  }, [symbol, timeframe, indicatorsJson, enabled, horizon]);
 
   useEffect(() => { fetch_(); }, [fetch_]);
 

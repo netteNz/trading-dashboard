@@ -15,7 +15,9 @@ Consolidated backlog (open items from the retired `FINDINGS.md` are folded in be
 - [x] **Bar cache, warm-up, scorecard** — `DataSource.get_bars` TTL cache, `WARMUP_BARS`, `signal_stats.py`.
 - [x] **Contract & security cleanup** — Socket.IO same-origin callable (`A1`), warnings banner (`A2`), `IndicatorPanel` `min: 2` (`A3`), `surface-5` → `surface-4` (`A4`), `backend/Dockerfile` Python 3.13 (`A5`), Alpaca lookback widening (`A6`), unknown preset warning (`A7`), `get_rl_signals` symbol validation & `checked_paths` removal (`A8`).
 - [x] **Indicator accuracy & speed** — volume-weighted anchored `vwap_band` std bands, `momentum_oscillator` zero-loss handling (`100`/`50`), `signal_stats.py` MAE clamp (`>= 0`), `ksqz` Keltner alignment + `ta.linreg` replacement of per-bar `np.polyfit` loop (`C3`).
-- [x] **Crosshair readout & live quotes** — zero-re-render DOM OHLC + indicator legend (`B1`), `GET /api/quotes` snapshot endpoint with 60s TTL cache (`B8`), live prices & `%` change in watchlist and footer ticker tape (`B6`, partial `B5`).
+- [x] **Crosshair readout & live quotes** — zero-re-render DOM OHLC + indicator legend (`B1`), `GET /api/quotes` snapshot endpoint with 60s TTL cache (`B8`), live prices & `%` change in watchlist and footer ticker tape (`B6`).
+- [x] **UX polish & workspace persistence** — Scorecard repositioned (`top-right`), ticking toolbar clock + close/`%` fallback, `B3` (`timeframe` + per-market `indicators`), `B5` (editable per-market watchlist), `B7` (`Lin/Log/%` scale + `Reset Zoom`), `B9` (`/api/indicators` dynamic param add/edit inline), `B10` (global hotkeys + search arrow nav), muted RL `N/A` pill, vestigial `BASE`/`inputRef` cleanup.
+- [x] **Indicator visuals & new catalog additions** — zero-line `squeezeDots` for `SQZ_ON`, `momentum4`/`sign`/`candle` dynamic histogram colors, `TMA_ALIGN` warm-up mask + scorecard registration, `valueMap` labels (`Regime`/`TMA`), Stoch `80/20` & RSI `50` lines, `_divergence` flat-tie fix, symmetric `_vcs` ATR filter, Scorecard `MFE` + `5/10/20` horizon selector, `divs` (2-of-3 RSI/MACD/OBV divergence), `vdelta` (Volume Delta Proxy).
 
 ---
 
@@ -25,20 +27,14 @@ Consolidated backlog (open items from the retired `FINDINGS.md` are folded in be
 - [ ] **NVDA signal bias** — exported JSON reflects un-promoted/legacy runs; confirm before any future re-enable.
 - [ ] **Signal quality filter & win rate** — minimum confidence filter, hold period, `win_rate_pct` in export script.
 - [ ] **RL panel error UI** — `RLAgentMetrics.jsx` returns `null` when missing/errored (hiding collapse control).
-- [ ] **404 label UX** — `ExitControls.jsx` renders raw `404` when no RL export exists for a symbol.
 - [ ] **Signal payload caching** — add 5–15 min TTL cache in `/api/signals/<symbol>` (currently reads JSON from disk per request).
 - [ ] **Live signal refresh / trade history / leaderboard deep-link / uniform obs shapes**.
 
 ### Chart & UI Features (carried over from `FINDINGS.md` B)
-- [ ] **B3 — Full view persistence** — persist `timeframe` and active `indicators` (symbol and pane layout are already persisted).
-- [ ] **B5 (partial) — Editable watchlist** — live prices/% change are wired; add/remove/reorder in `localStorage` remains open.
-- [ ] **B7 — Chart-type switch / price-scale modes / drawing tools**.
-- [ ] **B9 (partial) — `/api/indicators` frontend wiring** — `/api/presets` is wired; `IndicatorPanel.jsx` still mirrors `INDICATORS` param minimums manually.
-- [ ] **B10 — Keyboard shortcuts** — `/` or `Ctrl+K` to focus search + arrow-key dropdown navigation.
+- [ ] **B7 (remaining) — Chart-type switch & drawing tools**.
 
 ### Performance & Code Hygiene (carried over from `FINDINGS.md` C & E)
 - [ ] **C4 — Live indicator overlay updates** — overlays remain frozen between full REST refetches on live ticks.
-- [ ] **Vestigial bindings** — `const BASE = ""` in `useChartData.js`, unused `inputRef` in `SymbolSearch.jsx`.
 - [ ] **Exchange holiday calendar** — MARKET CLOSED badge does not yet model US market holidays.
 
 ---

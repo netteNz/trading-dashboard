@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 
 from markets import is_crypto, to_alpaca_crypto, from_alpaca_crypto
+from metrics import observe_upstream_fetch, record_cache, set_cache_entries
 
 load_dotenv()
 
@@ -148,7 +149,9 @@ class DataSource:
         with self._cache_lock:
             hit = self._cache.get(key)
             if hit and hit[0] > now:
+                record_cache("bars", hit=True, size=len(self._cache))
                 return hit[1].copy()
+        record_cache("bars", hit=False)
 
         df = self._fetch_bars(symbol, timeframe, limit)     # errors are not cached
 
@@ -160,7 +163,18 @@ class DataSource:
                     del self._cache[min(self._cache, key=lambda k: self._cache[k][0])]
             ttl = CACHE_TTL_SECS.get(timeframe, CACHE_TTL_DEFAULT)
             self._cache[key] = (now + ttl, df)
+            set_cache_entries("bars", len(self._cache))
         return df.copy()
+
+    def _timed_fetch(self, provider: str, fn, *args):
+        t0 = time.monotonic()
+        try:
+            res = fn(*args)
+        except Exception:
+            observe_upstream_fetch(provider, time.monotonic() - t0, error=True)
+            raise
+        observe_upstream_fetch(provider, time.monotonic() - t0, error=False)
+        return res
 
     def _fetch_bars(self, symbol: str, timeframe: str, limit: int) -> pd.DataFrame:
         if is_crypto(symbol):
@@ -168,13 +182,13 @@ class DataSource:
             # intraday crypto bars carry zero volume on a third or more of bars,
             # which breaks VWAP/OBV/CMF/MFI. Yahoo stays as the fallback.
             try:
-                return self._get_bars_alpaca_crypto(symbol, timeframe, limit)
+                return self._timed_fetch("alpaca_crypto", self._get_bars_alpaca_crypto, symbol, timeframe, limit)
             except Exception as e:
                 logger.warning("Alpaca crypto bars for %s failed (%s) — falling back to Yahoo", symbol, e)
-                return self._get_bars_yfinance(symbol, timeframe, limit)
+                return self._timed_fetch("yfinance", self._get_bars_yfinance, symbol, timeframe, limit)
         if self.provider == "alpaca":
-            return self._get_bars_alpaca(symbol, timeframe, limit)
-        return self._get_bars_yfinance(symbol, timeframe, limit)
+            return self._timed_fetch("alpaca", self._get_bars_alpaca, symbol, timeframe, limit)
+        return self._timed_fetch("yfinance", self._get_bars_yfinance, symbol, timeframe, limit)
 
     def _get_bars_yfinance(self, symbol: str, timeframe: str, limit: int) -> pd.DataFrame:
         yf_interval = TIMEFRAME_MAP_YF.get(timeframe, "1d")
@@ -241,8 +255,10 @@ class DataSource:
                 hit = self._quote_cache.get(sym)
                 if hit and hit[0] > now:
                     out[sym] = hit[1]
+                    record_cache("quotes", hit=True)
                 else:
                     missing.append(sym)
+                    record_cache("quotes", hit=False)
 
         if not missing:
             return out
@@ -265,6 +281,7 @@ class DataSource:
                         out[sym] = quote
                         with self._cache_lock:
                             self._quote_cache[sym] = (time.monotonic() + QUOTE_TTL_SECS, quote)
+                            set_cache_entries("quotes", len(self._quote_cache))
                 except Exception as e:
                     logger.warning("quote fetch failed: %s", e)
         return out

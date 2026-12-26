@@ -22,6 +22,12 @@ import logging
 
 from data.source import AlpacaStream
 from markets import market_of
+from metrics import (
+    record_stream_reconnect,
+    record_stream_status,
+    record_stream_tick,
+    set_stream_subscriptions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +56,7 @@ class _Channel:
         if status == self.status:
             return
         self.status = status
+        record_stream_status(self.market, status)
         logger.info("Alpaca %s stream status → %s", self.market, status)
         if _socketio is not None:
             _socketio.emit("stream_status", {"market": self.market, "status": status})
@@ -64,11 +71,13 @@ class _Channel:
         with self.lock:
             for sym in self.pinned:
                 self.refs[sym] = max(self.refs.get(sym, 0), 1)
+            set_stream_subscriptions(self.market, sum(1 for n in self.refs.values() if n > 0))
 
         self.stop_event.clear()
 
         def on_bar(bar: dict):
             self.set_status("live")
+            record_stream_tick(self.market)
             socketio.emit("tick", bar, room=bar["symbol"])
             logger.debug("tick → %s @ %s", bar["symbol"], bar["time"])
 
@@ -114,6 +123,7 @@ class _Channel:
 
                 wait = min(2 ** short_runs, MAX_BACKOFF_SECS)
                 logger.info("Reconnecting Alpaca %s stream in %ds (attempt %d)", self.market, wait, short_runs)
+                record_stream_reconnect(self.market)
                 self.set_status("reconnecting")
                 self.stop_event.wait(timeout=wait)   # interruptible sleep
 
@@ -136,6 +146,7 @@ class _Channel:
             self.refs[symbol] = self.refs.get(symbol, 0) + 1
             first = self.refs[symbol] == 1
             stream = self.stream
+            set_stream_subscriptions(self.market, sum(1 for n in self.refs.values() if n > 0))
         if first and stream:
             try:
                 stream.subscribe(symbol)
@@ -152,6 +163,7 @@ class _Channel:
             self.refs[symbol] -= 1
             last = self.refs[symbol] == 0
             stream = self.stream
+            set_stream_subscriptions(self.market, sum(1 for n in self.refs.values() if n > 0))
         if last and stream:
             try:
                 stream.unsubscribe(symbol)

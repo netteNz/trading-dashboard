@@ -9,6 +9,7 @@ from flask_socketio import SocketIO, join_room, leave_room, emit, disconnect
 from dotenv import load_dotenv
 
 from auth import init_auth, socket_user
+from metrics import init_metrics, set_ws_clients
 from data.source import DataSource
 from markets import MARKETS, is_crypto
 from indicators.engine import IndicatorEngine
@@ -53,6 +54,8 @@ def _allow_socket_origin(origin, environ):
 
 CORS(app, origins=ALLOWED_ORIGINS, supports_credentials=True)
 socketio = SocketIO(app, cors_allowed_origins=_allow_socket_origin, async_mode="threading")
+# Register metrics before auth so 401/503 responses are included in API latency/counts.
+init_metrics(app)
 init_auth(app)
 
 ds = DataSource()
@@ -415,6 +418,7 @@ def get_rl_signals(symbol: str):
 # Symbols each connected client has subscribed to, so a closed tab releases
 # its Alpaca subscriptions (ws.stream refcounts across clients).
 _sid_symbols: dict[str, set[str]] = {}
+_connected_sids: set[str] = set()
 
 
 @socketio.on("connect")
@@ -422,6 +426,8 @@ def handle_connect(auth=None):
     # Cookies ride along with the Socket.IO handshake (same origin).
     if socket_user() is None:
         raise ConnectionRefusedError("unauthorized")
+    _connected_sids.add(request.sid)
+    set_ws_clients(len(_connected_sids))
 
 
 @socketio.on("subscribe")
@@ -463,6 +469,8 @@ def handle_unsubscribe(data):
 @socketio.on("disconnect")
 def handle_disconnect(*_args):
     from ws.stream import unsubscribe
+    _connected_sids.discard(request.sid)
+    set_ws_clients(len(_connected_sids))
     for symbol in _sid_symbols.pop(request.sid, set()):
         unsubscribe(symbol)
 

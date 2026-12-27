@@ -83,3 +83,43 @@ export function rlTradeMarkers(signals, firstTime, lastTime) {
   }
   return markers;
 }
+
+/**
+ * Compute one Heikin-Ashi bar from a raw OHLC bar and the previous HA bar.
+ */
+export function heikinAshiBar(bar, prevHa = null) {
+  const haClose = (bar.open + bar.high + bar.low + bar.close) / 4;
+  const haOpen = prevHa
+    ? (prevHa.open + prevHa.close) / 2
+    : (bar.open + bar.close) / 2;
+  return {
+    time:  bar.time,
+    open:  haOpen,
+    high:  Math.max(bar.high, haOpen, haClose),
+    low:   Math.min(bar.low, haOpen, haClose),
+    close: haClose,
+  };
+}
+
+/**
+ * Transform an OHLC candle array into canonical Heikin-Ashi candles.
+ */
+export function heikinAshi(candles) {
+  if (!candles?.length) return [];
+  const out = [];
+  let prev = null;
+  for (const bar of candles) {
+    const ha = heikinAshiBar(bar, prev);
+    out.push(ha);
+    prev = ha;
+  }
+  return out;
+}
+
+/**
+ * Round a horizontal S/R price level for display & deduplication.
+ */
+export function roundLevel(price) {
+  const decimals = Math.abs(price) >= 1000 ? 1 : 2;
+  return Number(price.toFixed(decimals));
+}

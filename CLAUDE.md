@@ -29,6 +29,9 @@ docker compose up --build
 # Backend tests (synthetic data, no network)
 cd backend && pip install -r requirements-dev.txt && python -m pytest tests -q
 
+# Frontend unit tests (Node 22 built-in test runner, zero extra deps)
+cd frontend && npm test
+
 # Production-style single container (UI + API on :8000)
 docker build -t tradeview:local . && docker run --rm -p 8000:8000 --env-file backend/.env tradeview:local
 ```
@@ -224,7 +227,7 @@ look-ahead — enforced by tests on daily `rolling` and hourly `utc` bars for ev
 
 ### Frontend State (App.jsx)
 
-Top-level state lives in `App.jsx`: `symbol` (`market` derived from it), `markets` (from `/api/markets`), `customWatchlists`, `timeframe`, `priceScaleMode`, `horizon`, `presets` (from `/api/presets`), `indicatorSchemas` (from `/api/indicators`), `indicators` (active indicator list), `rlEnabled`, `showSignals`, sidebar/panel collapse flags, and `useQuotes(watchlist)`. Persisted `localStorage` keys: `tv.symbol`, `tv.timeframe`, `tv.indicators.<market>`, `tv.watchlist.<market>`, `tv.priceScale`, `tv.scorecardHorizon`, `tv.showSignals`, `tv.paneLayout`, `tv.scorecard`. Global hotkeys: `/` or `Ctrl+K` (search focus + `↑`/`↓`/`Enter`/`Esc`), `1`–`7` (timeframes), `L` (Log/Lin scale), `S` (signals). `activePreset` and `rlSignals` are derived with `useMemo` (keep `rlSignals` referentially stable — it is a `TradingChart` rebuild dependency). `useChartData` re-fetches whenever symbol, timeframe, indicators, or horizon change (stable via `JSON.stringify`).
+Top-level state lives in `App.jsx`: `symbol` (`market` derived from it), `markets` (from `/api/markets`), `customWatchlists`, `timeframe`, `priceScaleMode`, `chartType`, `priceLevels`, `drawLevelMode`, `horizon`, `costBps`, `presets` (from `/api/presets`), `indicatorSchemas` (from `/api/indicators`), `indicators` (active indicator list), `rlEnabled`, `showSignals`, sidebar/panel collapse flags, and `useQuotes(watchlist)`. Persisted `localStorage` keys: `tv.symbol`, `tv.timeframe`, `tv.indicators.<market>`, `tv.watchlist.<market>`, `tv.priceScale`, `tv.chartType`, `tv.levels.<symbol>`, `tv.scorecardHorizon`, `tv.scorecardCostBps`, `tv.showSignals`, `tv.paneLayout`, `tv.scorecard`. Global hotkeys: `/` or `Ctrl+K` (search focus + `↑`/`↓`/`Enter`/`Esc`), `1`–`7` (timeframes), `L` (Log/Lin scale), `H` (horizontal S/R level draw mode), `S` (signals). `activePreset` and `rlSignals` are derived with `useMemo` (keep `rlSignals` referentially stable — it is a `TradingChart` rebuild dependency). `useChartData` re-fetches whenever symbol, timeframe, indicators, horizon, or costBps change (stable via `JSON.stringify`).
 
 ### Tailwind Theme
 

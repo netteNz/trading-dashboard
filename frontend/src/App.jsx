@@ -13,6 +13,7 @@ import SignalScorecard   from "./components/SignalScorecard";
 import { apiFetch }      from "./lib/api";
 import { useAuth }       from "./auth/AuthContext";
 import { sameSet }       from "./lib/indicators";
+import { roundLevel }    from "./lib/bars";
 import { marketOf, DEFAULT_MARKETS } from "./lib/markets";
 
 const NO_SIGNALS    = [];
@@ -20,15 +21,19 @@ const SIGNALS_KEY   = "tv.showSignals";
 const SYMBOL_KEY    = "tv.symbol";
 const TF_KEY        = "tv.timeframe";
 const SCALE_KEY     = "tv.priceScale";
+const CHART_TYPE_KEY = "tv.chartType";
 const HORIZON_KEY   = "tv.scorecardHorizon";
 const COST_BPS_KEY  = "tv.scorecardCostBps";
 const VALID_TFS     = new Set(TIMEFRAMES.map(t => t.value));
 const VALID_SCALES  = new Set(["normal", "log", "pct"]);
+const VALID_CHART_TYPES = new Set(["candles", "hollow", "heikin", "line"]);
 const VALID_HORIZONS = new Set([5, 10, 20]);
 const VALID_COSTS   = new Set([0, 10, 25]);
+const MAX_LEVELS    = 20;
 
 const indicatorsKey = (m) => `tv.indicators.${m}`;
 const watchlistKey  = (m) => `tv.watchlist.${m}`;
+const levelsKey     = (sym) => `tv.levels.${sym}`;
 
 function readShowSignals() {
   try { return localStorage.getItem(SIGNALS_KEY) !== "0"; } catch { return true; }
@@ -47,6 +52,25 @@ function readScale() {
     const v = localStorage.getItem(SCALE_KEY);
     return v && VALID_SCALES.has(v) ? v : "normal";
   } catch { return "normal"; }
+}
+function readChartType() {
+  try {
+    const v = localStorage.getItem(CHART_TYPE_KEY);
+    return v && VALID_CHART_TYPES.has(v) ? v : "candles";
+  } catch { return "candles"; }
+}
+function readLevels(sym) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(levelsKey(sym)));
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(v => typeof v === "number" && Number.isFinite(v)).sort((a, b) => a - b);
+  } catch { return []; }
+}
+function saveLevels(sym, levels) {
+  try {
+    if (levels.length) localStorage.setItem(levelsKey(sym), JSON.stringify(levels));
+    else localStorage.removeItem(levelsKey(sym));
+  } catch { /* storage blocked */ }
 }
 function readHorizon() {
   try {
@@ -84,6 +108,9 @@ export default function App() {
   const [symbol,    setSymbol]    = useState(readSymbol);
   const [timeframe, setTimeframe] = useState(readTimeframe);
   const [priceScaleMode, setPriceScaleMode] = useState(readScale);
+  const [chartType, setChartType] = useState(readChartType);
+  const [priceLevels, setPriceLevels] = useState(() => readLevels(readSymbol()));
+  const [drawLevelMode, setDrawLevelMode] = useState(false);
   const [horizon,   setHorizon]   = useState(readHorizon);
   const [costBps,   setCostBps]   = useState(readCostBps);
   const [resetZoomNonce, setResetZoomNonce] = useState(0);
@@ -141,6 +168,13 @@ export default function App() {
     try { localStorage.setItem(SCALE_KEY, priceScaleMode); } catch { /* storage blocked */ }
   }, [priceScaleMode]);
   useEffect(() => {
+    try { localStorage.setItem(CHART_TYPE_KEY, chartType); } catch { /* storage blocked */ }
+  }, [chartType]);
+  useEffect(() => {
+    setPriceLevels(readLevels(symbol));
+    setDrawLevelMode(false);
+  }, [symbol]);
+  useEffect(() => {
     try { localStorage.setItem(HORIZON_KEY, String(horizon)); } catch { /* storage blocked */ }
   }, [horizon]);
   useEffect(() => {
@@ -170,6 +204,10 @@ export default function App() {
         if (tf) setTimeframe(tf.value);
       } else if (e.key.toLowerCase() === "l") {
         setPriceScaleMode(m => (m === "log" ? "normal" : "log"));
+      } else if (e.key.toLowerCase() === "h") {
+        setDrawLevelMode(m => !m);
+      } else if (e.key === "Escape") {
+        setDrawLevelMode(false);
       } else if (e.key.toLowerCase() === "s") {
         setShowSignals(on => {
           const next = !on;
@@ -203,6 +241,31 @@ export default function App() {
   const handleResetWatchlist = () => {
     setCustomWatchlists(prev => ({ ...prev, [market]: null }));
     try { localStorage.removeItem(watchlistKey(market)); } catch { /* storage blocked */ }
+  };
+
+  const handleAddLevel = (rawPrice) => {
+    if (!Number.isFinite(rawPrice)) return;
+    const rounded = roundLevel(rawPrice);
+    setPriceLevels(prev => {
+      if (prev.length >= MAX_LEVELS || prev.some(p => Math.abs(p - rounded) < 1e-6)) return prev;
+      const next = [...prev, rounded].sort((a, b) => a - b);
+      saveLevels(symbol, next);
+      return next;
+    });
+    setDrawLevelMode(false);
+  };
+
+  const handleRemoveLevel = (price) => {
+    setPriceLevels(prev => {
+      const next = prev.filter(p => p !== price);
+      saveLevels(symbol, next);
+      return next;
+    });
+  };
+
+  const handleClearLevels = () => {
+    setPriceLevels([]);
+    saveLevels(symbol, []);
   };
 
   const presets = useMemo(
@@ -325,6 +388,13 @@ export default function App() {
         quote={quotes[symbol]}
         priceScaleMode={priceScaleMode}
         onPriceScaleChange={setPriceScaleMode}
+        chartType={chartType}
+        onChartTypeChange={setChartType}
+        drawLevelMode={drawLevelMode}
+        onToggleDrawLevel={() => setDrawLevelMode(m => !m)}
+        priceLevels={priceLevels}
+        onRemoveLevel={handleRemoveLevel}
+        onClearLevels={handleClearLevels}
         onResetZoom={() => setResetZoomNonce(n => n + 1)}
         onTimeframeChange={setTimeframe}
         onPresetChange={handlePresetChange}
@@ -393,6 +463,10 @@ export default function App() {
                 timeframe={data.timeframe}
                 viewKey={`${data.symbol}|${data.timeframe}`}
                 priceScaleMode={priceScaleMode}
+                chartType={chartType}
+                priceLevels={priceLevels}
+                drawLevelMode={drawLevelMode}
+                onAddLevel={handleAddLevel}
                 resetZoomNonce={resetZoomNonce}
                 hasScorecard={hasScorecard}
                 onNewBar={refetch}

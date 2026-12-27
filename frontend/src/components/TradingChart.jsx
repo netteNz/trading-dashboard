@@ -6,7 +6,7 @@ import {
   PriceScaleMode,
   LineType,
 } from "lightweight-charts";
-import { mergeTick, rlTradeMarkers, TF_SECONDS } from "../lib/bars";
+import { mergeTick, rlTradeMarkers, heikinAshi, heikinAshiBar, TF_SECONDS } from "../lib/bars";
 import { BandFillPrimitive } from "../lib/bandFillPrimitive";
 
 const CHART_THEME = {
@@ -107,13 +107,16 @@ const EYE_OFF_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none"
 
 export default function TradingChart({
   data, lastTick, rlSignals = [], showSignals = true, timeframe, viewKey,
-  priceScaleMode = "normal", resetZoomNonce = 0, hasScorecard = false, onNewBar,
+  priceScaleMode = "normal", chartType = "candles", priceLevels = [],
+  drawLevelMode = false, onAddLevel, resetZoomNonce = 0, hasScorecard = false, onNewBar,
 }) {
   const containerRef = useRef(null);
   const chartRef     = useRef(null);
   const seriesMap    = useRef({});
   const panesRef     = useRef({});   // pane index → { chart, el } (sub-charts)
   const primitivesRef = useRef([]);  // attached series primitives (band fills)
+  const levelLinesRef = useRef([]);  // persistent horizontal S/R price line handles
+  const prevHaRef    = useRef(null); // previous completed Heikin-Ashi bar for live ticks
   const candlesRef   = useRef([]);   // filtered candles for decoupled marker effect
   const legendElRef  = useRef(null);
   const liveBarRef   = useRef(null); // the bar live ticks are merged into
@@ -122,6 +125,12 @@ export default function TradingChart({
   const candleCountRef = useRef(0);
   const scaleModeRef = useRef(priceScaleMode);
   scaleModeRef.current = priceScaleMode;
+  const chartTypeRef = useRef(chartType);
+  chartTypeRef.current = chartType;
+  const drawLevelModeRef = useRef(drawLevelMode);
+  drawLevelModeRef.current = drawLevelMode;
+  const onAddLevelRef = useRef(onAddLevel);
+  onAddLevelRef.current = onAddLevel;
   const hasScorecardRef = useRef(hasScorecard);
   hasScorecardRef.current = hasScorecard;
   const onNewBarRef = useRef(onNewBar);
@@ -150,16 +159,44 @@ export default function TradingChart({
     candleCountRef.current = candles.length;
     candlesRef.current = candles;
 
-    const candleSeries = chart.addCandlestickSeries({
-      upColor:          "#22c55e",
-      downColor:        "#ef4444",
-      borderUpColor:    "#22c55e",
-      borderDownColor:  "#ef4444",
-      wickUpColor:      "#22c55e",
-      wickDownColor:    "#ef4444",
-    });
-    candleSeries.setData(candles.map(d => ({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close })));
+    levelLinesRef.current = [];
+    let candleSeries;
+    if (chartType === "line") {
+      candleSeries = chart.addLineSeries({
+        color: "#38bdf8",
+        lineWidth: 2,
+        priceLineVisible: true,
+        lastValueVisible: true,
+      });
+      candleSeries.setData(candles.map(d => ({ time: d.time, value: d.close })));
+      prevHaRef.current = null;
+    } else {
+      const hollow = chartType === "hollow";
+      candleSeries = chart.addCandlestickSeries({
+        upColor:         hollow ? "#0d1117" : "#22c55e",
+        downColor:       "#ef4444",
+        borderUpColor:   "#22c55e",
+        borderDownColor: "#ef4444",
+        wickUpColor:     "#22c55e",
+        wickDownColor:   "#ef4444",
+      });
+      if (chartType === "heikin") {
+        const ha = heikinAshi(candles);
+        candleSeries.setData(ha);
+        prevHaRef.current = ha.length >= 2 ? ha[ha.length - 2] : null;
+      } else {
+        candleSeries.setData(candles.map(d => ({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close })));
+        prevHaRef.current = null;
+      }
+    }
     seriesMap.current["__candles__"] = candleSeries;
+
+    chart.subscribeClick(param => {
+      if ((drawLevelModeRef.current || param.sourceEvent?.shiftKey) && param.point?.y != null) {
+        const price = candleSeries.coordinateToPrice(param.point.y);
+        if (price != null && Number.isFinite(price)) onAddLevelRef.current?.(price);
+      }
+    });
 
     const last = candles[candles.length - 1];
     liveBarRef.current = last
@@ -560,12 +597,39 @@ export default function TradingChart({
       seriesMap.current = {};
       panesRef.current  = {};
       primitivesRef.current = [];
+      levelLinesRef.current = [];
+      prevHaRef.current = null;
       candlesRef.current = [];
       legendElRef.current = null;
     };
-  }, [data, viewKey]);
+  }, [data, viewKey, chartType]);
 
   useEffect(() => buildChart(), [buildChart]);
+
+  // Sync persistent horizontal S/R price lines without rebuilding charts.
+  useEffect(() => {
+    const candleSeries = seriesMap.current["__candles__"];
+    if (!candleSeries) return;
+    for (const line of levelLinesRef.current) {
+      try { candleSeries.removePriceLine(line); } catch { /* series already torn down */ }
+    }
+    levelLinesRef.current = (priceLevels ?? []).map(price =>
+      candleSeries.createPriceLine({
+        price,
+        color: "#fbbf24",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "S/R",
+      }),
+    );
+  }, [priceLevels, data, chartType]);
+
+  useEffect(() => {
+    if (containerRef.current) {
+      containerRef.current.style.cursor = drawLevelMode ? "crosshair" : "";
+    }
+  }, [drawLevelMode]);
 
   // Update BUY/SELL and RL trade markers without rebuilding the chart stack.
   useEffect(() => {
@@ -638,7 +702,15 @@ export default function TradingChart({
     const merged = mergeTick(liveBarRef.current, lastTick, TF_SECONDS[timeframe]);
     if (!merged) return;
     liveBarRef.current = merged;
-    series.update({ time: merged.time, open: merged.open, high: merged.high, low: merged.low, close: merged.close });
+    if (chartTypeRef.current === "line") {
+      series.update({ time: merged.time, value: merged.close });
+    } else if (chartTypeRef.current === "heikin") {
+      const haBar = heikinAshiBar(merged, prevHaRef.current);
+      if (prevTime != null && merged.time > prevTime) prevHaRef.current = haBar;
+      series.update(haBar);
+    } else {
+      series.update({ time: merged.time, open: merged.open, high: merged.high, low: merged.low, close: merged.close });
+    }
     // Silently refresh overlays when a live tick rolls onto a new bar.
     if (prevTime != null && merged.time > prevTime) {
       onNewBarRef.current?.();

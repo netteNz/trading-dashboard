@@ -1,5 +1,8 @@
+import gzip
 import os
 import re
+import time
+import threading
 import json as _json
 import logging
 from flask import Flask, jsonify, request, send_from_directory
@@ -57,6 +60,35 @@ socketio = SocketIO(app, cors_allowed_origins=_allow_socket_origin, async_mode="
 # Register metrics before auth so 401/503 responses are included in API latency/counts.
 init_metrics(app)
 init_auth(app)
+
+_GZIP_MIN_BYTES = 1024
+_GZIP_MIMETYPES = frozenset({
+    "application/json", "text/plain", "text/html",
+    "application/javascript", "text/css",
+})
+
+
+@app.after_request
+def _compress_response(response):
+    # Skip /auth/* (BREACH defense in depth), streaming/passthrough, and small payloads.
+    if (
+        response.status_code != 200
+        or response.direct_passthrough
+        or "Content-Encoding" in response.headers
+        or request.path.startswith("/auth/")
+        or "gzip" not in request.headers.get("Accept-Encoding", "").lower()
+        or response.mimetype not in _GZIP_MIMETYPES
+    ):
+        return response
+    body = response.get_data()
+    if len(body) < _GZIP_MIN_BYTES:
+        return response
+    compressed = gzip.compress(body, compresslevel=6)
+    response.set_data(compressed)
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Content-Length"] = len(compressed)
+    response.vary.add("Accept-Encoding")
+    return response
 
 ds = DataSource()
 
@@ -384,6 +416,23 @@ def list_indicators():
 
 _RL_SYMBOL_RE = re.compile(r"^[A-Z0-9.\-]{1,12}$")
 
+RL_CACHE_TTL_HIT = 300.0
+RL_CACHE_TTL_MISS = 60.0
+RL_CACHE_MAX = 64
+# (symbol, env_override) -> (expires_at, file_path | None, mtime | None, payload | None)
+_rl_cache: dict[tuple[str, str], tuple[float, str | None, float | None, dict | None]] = {}
+_rl_cache_lock = threading.Lock()
+
+
+def _rl_cache_put(cache_key: tuple[str, str], entry: tuple, now: float) -> None:
+    with _rl_cache_lock:
+        if len(_rl_cache) >= RL_CACHE_MAX:
+            for k in [k for k, (exp, *_) in _rl_cache.items() if exp <= now]:
+                del _rl_cache[k]
+            if len(_rl_cache) >= RL_CACHE_MAX:
+                del _rl_cache[min(_rl_cache, key=lambda k: _rl_cache[k][0])]
+        _rl_cache[cache_key] = entry
+
 
 @app.route("/api/signals/<symbol>")
 def get_rl_signals(symbol: str):
@@ -391,11 +440,26 @@ def get_rl_signals(symbol: str):
     if not _RL_SYMBOL_RE.match(clean):
         return jsonify({"error": f"Invalid symbol: {symbol}"}), 400
 
+    env_override = os.getenv("RL_SIGNALS_DIR")
+    cache_key = (clean, env_override or "")
+    now = time.monotonic()
+
+    with _rl_cache_lock:
+        cached = _rl_cache.get(cache_key)
+    if cached and cached[0] > now:
+        _, cached_path, cached_mtime, cached_payload = cached
+        if cached_path is None:
+            return jsonify({"error": f"Signals not found for {clean}"}), 404
+        try:
+            if os.stat(cached_path).st_mtime == cached_mtime:
+                return jsonify(cached_payload)
+        except OSError:
+            pass  # File vanished or moved; fall through to re-probe.
+
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
     # Candidate directories in priority order: env override, then both known
     # relative-sibling paths (macOS agentic-dev and Windows agentic-development)
-    env_override = os.getenv("RL_SIGNALS_DIR")
     candidates = []
     if env_override:
         candidates.append(env_override if os.path.isabs(env_override) else os.path.join(root, env_override))
@@ -414,11 +478,15 @@ def get_rl_signals(symbol: str):
     if file_path is None:
         checked = [os.path.normpath(os.path.join(d, f"{clean.lower()}_signals.json")) for d in candidates]
         log.debug("RL signals not found for %s; checked=%s", clean, checked)
+        _rl_cache_put(cache_key, (now + RL_CACHE_TTL_MISS, None, None, None), now)
         return jsonify({"error": f"Signals not found for {clean}"}), 404
 
     try:
+        mtime = os.stat(file_path).st_mtime
         with open(file_path, "r") as f:
-            return jsonify(_json.load(f))
+            payload = _json.load(f)
+        _rl_cache_put(cache_key, (now + RL_CACHE_TTL_HIT, file_path, mtime, payload), now)
+        return jsonify(payload)
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

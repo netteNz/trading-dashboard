@@ -301,3 +301,53 @@ def test_keltner_and_vwap_band_fill_and_group_metadata(daily_bars):
     assert vw_u["lastValueVisible"] is False
     assert vw_u["group"] == "VWAP"
     assert vw_l["lastValueVisible"] is False
+
+
+# ── Phase 3: BB %B, Bandwidth, squeeze params ────────────────────────────────
+
+def test_bb_percent_b_and_bandwidth_columns_flat_and_short(daily_bars):
+    import numpy as np
+
+    engine = (
+        IndicatorEngine(daily_bars)
+        .add_bbands(length=20, std=2.0)
+        .add_bb_percent_b(length=20, std=2.0)
+        .add_bb_bandwidth(length=20, std=2.0, sqz_window=30)
+        .add_bb_bandwidth(length=10, std=1.5, sqz_window=20)
+    )
+    by_key = {m["key"]: m for m in engine._indicator_meta}
+    assert by_key["BBP"]["pane"] == 14
+    assert by_key["BBW"]["pane"] == 15
+    assert by_key["BBW_SQZ"]["pane"] == 15
+    assert {"BBW_2", "BBW_SQZ_2"} <= set(by_key)
+
+    df = engine.df
+    valid = df["BB_UPPER"].notna()
+    expected_bbp = (df["close"] - df["BB_LOWER"]) / (df["BB_UPPER"] - df["BB_LOWER"])
+    expected_bbw = (df["BB_UPPER"] - df["BB_LOWER"]) / df["BB_MID"] * 100.0
+    np.testing.assert_allclose(df.loc[valid, "BBP"], expected_bbp.loc[valid], atol=1e-10)
+    np.testing.assert_allclose(df.loc[valid, "BBW"], expected_bbw.loc[valid], atol=1e-10)
+
+    expected_sqz = expected_bbw.rolling(30, min_periods=30).quantile(0.20)
+    sv = expected_sqz.notna()
+    np.testing.assert_allclose(df.loc[sv, "BBW_SQZ"], expected_sqz.loc[sv], atol=1e-10)
+
+    # Flat prices -> zero-width band: BBP must be NaN (not 1.0), BBW must be 0.0.
+    import pandas as pd
+    idx = pd.date_range("2025-01-02", periods=30, freq="B", tz="UTC")
+    flat = pd.DataFrame({"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 1000.0}, index=idx)
+    fe = IndicatorEngine(flat).add_bb_percent_b(20, 2.0).add_bb_bandwidth(20, 2.0, sqz_window=10)
+    assert fe.df["BBP"].isna().all()
+    assert (fe.df["BBW"].dropna() == 0.0).all()
+
+    # Short 5-bar frame never crashes and stays float NaN.
+    short = daily_bars.iloc[:5]
+    se = IndicatorEngine(short).add_bb_percent_b(20, 2.0).add_bb_bandwidth(20, 2.0, sqz_window=30)
+    assert se.df["BBP"].dtype.kind == "f" and se.df["BBP"].isna().all()
+    assert se.df["BBW"].dtype.kind == "f" and se.df["BBW"].isna().all()
+
+
+def test_squeeze_momentum_accepts_custom_bb_kc_params(daily_bars):
+    e1 = IndicatorEngine(daily_bars).add_squeeze_momentum()
+    e2 = IndicatorEngine(daily_bars).add_squeeze_momentum(bb_period=10, bb_mult=1.5, kc_period=15, kc_mult=2.0)
+    assert not e1.df["SQZ_VAL"].equals(e2.df["SQZ_VAL"])

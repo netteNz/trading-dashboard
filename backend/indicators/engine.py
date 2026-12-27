@@ -317,9 +317,60 @@ class IndicatorEngine:
                                      "color": "#6ee7b7", "colorMode": "momentum4", "label": "Hist"})
         return self
 
-    def add_squeeze_momentum(self) -> "IndicatorEngine":
+    def add_bb_percent_b(self, length: int = 20, std: float = 2.0) -> "IndicatorEngine":
+        bb = ta.bbands(self.df["close"], length=length, lower_std=std, upper_std=std, ddof=0)
+        sfx = self._suffix("BBP")
+        key = "BBP" + sfx
+        tag = f"BB %B({length},{std:g})"
+        if bb is not None:
+            upper_col = [c for c in bb.columns if "BBU" in c][0]
+            lower_col = [c for c in bb.columns if "BBL" in c][0]
+            bbp_col   = [c for c in bb.columns if "BBP" in c][0]
+            width = bb[upper_col] - bb[lower_col]
+            # Mask flat zero-width bands so pandas-ta's 1.0 artifact becomes NaN.
+            self.df[key] = bb[bbp_col].where(width > 1e-12)
+        else:
+            self.df[key] = pd.Series(np.nan, index=self.df.index, dtype=float)
+        self._indicator_meta.append({
+            "key": key, "type": "line", "pane": 14,
+            "color": "#60a5fa", "label": tag,
+            "levels": [{"value": 1.0, "color": "#ef4444"},
+                       {"value": 0.5, "color": "#484f58"},
+                       {"value": 0.0, "color": "#22c55e"}],
+        })
+        return self
+
+    def add_bb_bandwidth(self, length: int = 20, std: float = 2.0, sqz_window: int = 50) -> "IndicatorEngine":
+        bb = ta.bbands(self.df["close"], length=length, lower_std=std, upper_std=std, ddof=0)
+        sfx = self._suffix("BBW")
+        bw_key = "BBW" + sfx
+        sqz_key = "BBW_SQZ" + sfx
+        tag = f"BBW({length},{std:g})"
+        if bb is not None:
+            upper_col = [c for c in bb.columns if "BBU" in c][0]
+            mid_col   = [c for c in bb.columns if "BBM" in c][0]
+            lower_col = [c for c in bb.columns if "BBL" in c][0]
+            raw_w = bb[upper_col] - bb[lower_col]
+            width = raw_w.where(raw_w > 1e-12, 0.0)
+            bw = (width / bb[mid_col].replace(0.0, np.nan) * 100.0).where(bb[upper_col].notna())
+            sqz_line = bw.rolling(sqz_window, min_periods=sqz_window).quantile(0.20)
+        else:
+            bw = pd.Series(np.nan, index=self.df.index, dtype=float)
+            sqz_line = pd.Series(np.nan, index=self.df.index, dtype=float)
+        self.df[bw_key] = bw
+        self.df[sqz_key] = sqz_line
+        self._indicator_meta.extend([
+            {"key": bw_key,  "type": "line", "pane": 15, "color": "#38bdf8", "label": tag},
+            {"key": sqz_key, "type": "line", "pane": 15, "color": "#f59e0b",
+             "label": f"Sqz P20 ({sqz_window})", "lineStyle": "dashed"},
+        ])
+        return self
+
+    def add_squeeze_momentum(self, bb_period: int = 20, kc_period: int = 20,
+                             bb_mult: float = 2.0, kc_mult: float = 1.5) -> "IndicatorEngine":
         sfx = self._suffix("SQZ_VAL")
-        result = squeeze_momentum(self.df)
+        result = squeeze_momentum(self.df, bb_period=bb_period, kc_period=kc_period,
+                                  bb_mult=bb_mult, kc_mult=kc_mult)
         self._concat(result, sfx)
         self._indicator_meta.append({"key": "SQZ_VAL" + sfx, "type": "histogram", "pane": 7,
                                      "color": "#818cf8", "colorMode": "momentum4", "label": "Squeeze"})
@@ -366,11 +417,12 @@ class IndicatorEngine:
                                      "color": "#38bdf8", "label": f"Cum Delta {cum_period}"})
         return self
 
-    def add_combo_signals(self, combo: str, anchor: str = "session") -> "IndicatorEngine":
+    def add_combo_signals(self, combo: str, anchor: str = "session",
+                          params: dict | None = None) -> "IndicatorEngine":
         """BUY/SELL confluence markers for one combo preset (scatter, pane 0)."""
         name = combo.upper()
         sfx = self._suffix(f"SIG_{name}_BUY")
-        self._concat(combo_signals(self.df, combo, anchor=anchor), sfx)
+        self._concat(combo_signals(self.df, combo, anchor=anchor, params=params), sfx)
         self._indicator_meta.append({"key": f"SIG_{name}_BUY{sfx}",  "type": "scatter", "pane": 0,
                                      "color": "#3fb950", "label": name})
         self._indicator_meta.append({"key": f"SIG_{name}_SELL{sfx}", "type": "scatter", "pane": 0,
@@ -380,11 +432,12 @@ class IndicatorEngine:
 
     # ── Scorecard / trimming ──────────────────────────────────────────────────
 
-    def signal_stats(self, horizon: int = 10, last: int | None = None) -> dict:
+    def signal_stats(self, horizon: int = 10, last: int | None = None,
+                     cost_bps: float = 10.0) -> dict:
         """In-sample scorecard per combo on the chart (see signal_stats.py).
         Call before tail(): the forward bars and the ATR warm-up are needed."""
         return {label: score_markers(self.df, self.df[buy].notna(), self.df[sell].notna(),
-                                     horizon=horizon, last=last)
+                                     horizon=horizon, last=last, cost_bps=cost_bps)
                 for label, buy, sell in self._signal_cols}
 
     def tail(self, n: int) -> "IndicatorEngine":

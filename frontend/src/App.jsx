@@ -21,9 +21,11 @@ const SYMBOL_KEY    = "tv.symbol";
 const TF_KEY        = "tv.timeframe";
 const SCALE_KEY     = "tv.priceScale";
 const HORIZON_KEY   = "tv.scorecardHorizon";
+const COST_BPS_KEY  = "tv.scorecardCostBps";
 const VALID_TFS     = new Set(TIMEFRAMES.map(t => t.value));
 const VALID_SCALES  = new Set(["normal", "log", "pct"]);
 const VALID_HORIZONS = new Set([5, 10, 20]);
+const VALID_COSTS   = new Set([0, 10, 25]);
 
 const indicatorsKey = (m) => `tv.indicators.${m}`;
 const watchlistKey  = (m) => `tv.watchlist.${m}`;
@@ -52,6 +54,14 @@ function readHorizon() {
     return VALID_HORIZONS.has(v) ? v : 10;
   } catch { return 10; }
 }
+function readCostBps() {
+  try {
+    const raw = localStorage.getItem(COST_BPS_KEY);
+    if (raw === null) return 10;
+    const v = Number(raw);
+    return VALID_COSTS.has(v) ? v : 10;
+  } catch { return 10; }
+}
 function readJsonList(key) {
   try {
     const raw = JSON.parse(localStorage.getItem(key));
@@ -75,6 +85,7 @@ export default function App() {
   const [timeframe, setTimeframe] = useState(readTimeframe);
   const [priceScaleMode, setPriceScaleMode] = useState(readScale);
   const [horizon,   setHorizon]   = useState(readHorizon);
+  const [costBps,   setCostBps]   = useState(readCostBps);
   const [resetZoomNonce, setResetZoomNonce] = useState(0);
   const [markets,   setMarkets]   = useState(DEFAULT_MARKETS);
   const [customWatchlists, setCustomWatchlists] = useState(readCustomWatchlists);
@@ -132,6 +143,9 @@ export default function App() {
   useEffect(() => {
     try { localStorage.setItem(HORIZON_KEY, String(horizon)); } catch { /* storage blocked */ }
   }, [horizon]);
+  useEffect(() => {
+    try { localStorage.setItem(COST_BPS_KEY, String(costBps)); } catch { /* storage blocked */ }
+  }, [costBps]);
   useEffect(() => {
     if (!presetsReady) return;
     try { localStorage.setItem(indicatorsKey(market), JSON.stringify(indicators)); } catch { /* storage blocked */ }
@@ -230,7 +244,7 @@ export default function App() {
     [rlEnabled, rl.data],
   );
 
-  const { data, loading, error, refetch } = useChartData(symbol, timeframe, indicators, presetsReady, horizon);
+  const { data, loading, error, refetch } = useChartData(symbol, timeframe, indicators, presetsReady, horizon, costBps);
   const { lastTick, streamStatus }        = useWebSocket(symbol, market);
   const rawQuotes                         = useQuotes(watchlist);
   const warnings = data?.warnings?.length ? data.warnings : null;
@@ -386,7 +400,13 @@ export default function App() {
             </div>
           )}
           {data && showSignals && (
-            <SignalScorecard stats={data.stats} horizon={horizon} onHorizonChange={setHorizon} />
+            <SignalScorecard
+              stats={data.stats}
+              horizon={horizon}
+              onHorizonChange={setHorizon}
+              costBps={costBps}
+              onCostBpsChange={setCostBps}
+            />
           )}
         </main>
 

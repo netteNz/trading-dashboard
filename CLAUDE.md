@@ -126,10 +126,10 @@ Vite proxies `/api` and `/socket.io` to `localhost:5000` in dev — no CORS wran
   Errors aren't cached; callers get a copy.
 - **Warm-up**: `get_chart` fetches `WARMUP_BARS` (250) extra bars, computes everything, then `engine.tail(limit)`
   — long indicators (SMA 200, EMA 55, regime) are valid from the first visible bar.
-- **Scorecard**: `payload["stats"]` = `{COMBO: {horizon, base_up, buy, sell}}` from
-  `indicators/custom/signal_stats.py` (`HORIZON_BARS` = 10 default, overridable via `?horizon=1..100`): per side `n`, `open`, `hit`, `median_move_pct`,
-  `median_mae_atr`, `median_mfe_atr`, scored on the displayed window (`TMA` is registered in `_signal_cols` too). It is the **only** module that reads future bars, and only
-  to score existing markers. `SignalScorecard.jsx` sits `top-right` (`right-[88px]`) to clear the top-left legend, exposes a `5 / 10 / 20` bar toggle, hides with SIGNALS off, and persists collapse in `tv.scorecard`.
+- **Scorecard**: `payload["stats"]` = `{COMBO: {horizon, cost_bps, base_up, buy, sell}}` from
+  `indicators/custom/signal_stats.py` (`HORIZON_BARS` = 10 default, `?horizon=1..100`; `DEFAULT_COST_BPS` = 10.0 default, `?cost_bps=0..100` round-trip): per side `n`, `open`, `hit`, `median_move_pct`,
+  `median_mae_atr`, `median_mfe_atr`, `expectancy_pct`, `profit_factor` (net of `cost_bps`; `None` when gross loss is 0), scored on the displayed window (`TMA` is registered in `_signal_cols` too). It is the **only** module that reads future bars, and only
+  to score existing markers. `SignalScorecard.jsx` sits `top-right` (`right-[88px]`) to clear the top-left legend, exposes `bars: 5 / 10 / 20` and `bps: 0 / 10 / 25` toggles, hides with SIGNALS off, and persists collapse in `tv.scorecard`.
 - `useChartData(…, enabled)` waits for `/api/presets` so the first load fetches once.
 
 ### IndicatorEngine Pattern
@@ -164,7 +164,7 @@ They are resizable (drag a pane's top edge; it trades height with the visible pa
 20px labelled strip). The layout is stored as weights + hidden flags per pane number in localStorage
 (`tv.paneLayout`) and applied by `applyLayout()` without rebuilding charts, so zoom survives. Pane numbers are fixed
 per indicator type (RSI 1, MACD 2, ATR 3, Stoch 4, Vol 5, Mom 6, SQZ 7, TMA 8, ADX 9, OBV 10, CMF 11, Regime 12,
-Vol Delta 13; MFI shares RSI's pane), so a new indicator that needs its own pane takes the next free number.
+Vol Delta 13, BB %B 14, BB Bandwidth 15; MFI shares RSI's pane), so a new indicator that needs its own pane takes the next free number.
 
 ### Adding a Custom Indicator (3 touch points)
 
@@ -220,7 +220,7 @@ histogram, and OBV); crypto-only combos `bmsb`, `cpb`, `uvb`.
 
 Combo presets end with `{"fn": "sig", "kwargs": {"combo": "<key>"}}`: BUY/SELL confluence markers from
 `backend/indicators/custom/combo_signals.py` (`SIGNAL_RULES`; markers on the bar a rule turns true, no
-look-ahead — enforced by tests on daily `rolling` and hourly `utc` bars for every rule). The toolbar SIGNALS toggle hides all scatter markers client side.
+look-ahead — enforced by tests on daily `rolling` and hourly `utc` bars for every rule; `_build_engine` forwards first-seen edited overlay/oscillator kwargs into `sig` and `sqz` so markers match edited bands). The toolbar SIGNALS toggle hides all scatter markers client side.
 
 ### Frontend State (App.jsx)
 

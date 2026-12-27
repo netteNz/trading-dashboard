@@ -266,3 +266,32 @@ def test_rl_signals_cache_hits_and_invalidates_on_mtime_change(client, monkeypat
     assert r3.status_code == 200
     assert r3.get_json()["version"] == 2
     assert loads == 2
+
+
+# ── Phase 3: combo & squeeze parameter pass-through ──────────────────────────
+
+def test_combo_signals_and_sqz_inherit_edited_indicator_params():
+    from indicators.custom.combo_signals import combo_signals
+    from indicators.custom.momentum import squeeze_momentum
+
+    df = make_bars(pd.date_range("2023-01-02", periods=300, freq="B", tz="UTC"), seed=3)
+
+    eng, warns = app_module._build_engine(
+        df,
+        [{"fn": "bbands", "kwargs": {"length": 15, "std": 1.0}},
+         {"fn": "kc", "kwargs": {"length": 18, "scalar": 1.2}},
+         {"fn": "sqz", "kwargs": {}},
+         {"fn": "sig", "kwargs": {"combo": "bbrsi"}}],
+        "1Day",
+    )
+    assert warns == []
+
+    expected_sqz = squeeze_momentum(df, bb_period=15, bb_mult=1.0, kc_period=18, kc_mult=1.2)
+    pd.testing.assert_series_equal(eng.df["SQZ_VAL"], expected_sqz["SQZ_VAL"], check_names=False)
+
+    expected_sig = combo_signals(
+        df, "bbrsi", anchor="rolling",
+        params={"bb_length": 15, "bb_std": 1.0, "kc_length": 18, "kc_scalar": 1.2},
+    )
+    pd.testing.assert_series_equal(eng.df["SIG_BBRSI_BUY"], expected_sig["SIG_BBRSI_BUY"], check_names=False)
+    pd.testing.assert_series_equal(eng.df["SIG_BBRSI_SELL"], expected_sig["SIG_BBRSI_SELL"], check_names=False)

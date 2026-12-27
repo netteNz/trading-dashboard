@@ -4,7 +4,7 @@ import { apiFetch } from "../lib/api";
 
 // `enabled` holds the first fetch until the indicator list is known (otherwise
 // the first load fetched once with [] and again with the preset).
-export function useChartData(symbol, timeframe, indicators, enabled = true, horizon = 10) {
+export function useChartData(symbol, timeframe, indicators, enabled = true, horizon = 10, costBps = 10) {
   const [data,    setData]    = useState(null);
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState(null);
@@ -24,7 +24,7 @@ export function useChartData(symbol, timeframe, indicators, enabled = true, hori
     setError(null);
 
     try {
-      const url = `/api/chart/${symbol}?tf=${timeframe}&limit=600&horizon=${horizon}&indicators=${encodeURIComponent(indicatorsJson)}`;
+      const url = `/api/chart/${symbol}?tf=${timeframe}&limit=600&horizon=${horizon}&cost_bps=${costBps}&indicators=${encodeURIComponent(indicatorsJson)}`;
       const res = await apiFetch(url, { signal: controller.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
@@ -39,7 +39,7 @@ export function useChartData(symbol, timeframe, indicators, enabled = true, hori
       // Only clear loading for the latest request so an aborted fetch never hides the spinner.
       if (abortRef.current === controller) setLoading(false);
     }
-  }, [symbol, timeframe, indicatorsJson, enabled, horizon]);
+  }, [symbol, timeframe, indicatorsJson, enabled, horizon, costBps]);
 
   useEffect(() => {
     fetch_();

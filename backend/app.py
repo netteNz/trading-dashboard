@@ -96,8 +96,9 @@ MAX_LIMIT = 5000
 # Extra bars fetched ahead of the displayed window so long indicators (SMA 200,
 # EMA 55, regime) are warmed up from the first visible bar; trimmed before sending.
 WARMUP_BARS = 250
-# Scorecard: how many bars after a marker are measured.
+# Scorecard: how many bars after a marker are measured, and round-trip cost in bps.
 HORIZON_BARS = 10
+DEFAULT_COST_BPS = 10.0
 INTRADAY_TIMEFRAMES = {"1Min", "5Min", "15Min", "30Min", "1Hour"}
 
 # ── Indicator registry ────────────────────────────────────────────────────────
@@ -109,6 +110,9 @@ INDICATORS = {
     "ema":    ("add_ema",    {"length": _PERIOD}),
     "sma":    ("add_sma",    {"length": _PERIOD}),
     "bbands": ("add_bbands", {"length": (int, 2, 500), "std": (float, 0.1, 10.0)}),
+    "bbp":    ("add_bb_percent_b", {"length": (int, 2, 500), "std": (float, 0.1, 10.0)}),
+    "bbw":    ("add_bb_bandwidth", {"length": (int, 2, 500), "std": (float, 0.1, 10.0),
+                                    "sqz_window": (int, 5, 500)}),
     "rsi":    ("add_rsi",    {"length": (int, 2, 500)}),
     "macd":   ("add_macd",   {"fast": _PERIOD, "slow": (int, 2, 500), "signal": _PERIOD}),
     "atr":    ("add_atr",    {"length": _PERIOD}),
@@ -248,11 +252,28 @@ def _coerce(fn: str, name: str, value, spec):
     return num
 
 
+_PARAM_PASS_MAP = {
+    "bbands": {"length": "bb_length", "std": "bb_std"},
+    "kc":     {"length": "kc_length", "scalar": "kc_scalar"},
+    "rsi":    {"length": "rsi_length"},
+    "adx":    {"length": "adx_length"},
+    "mfi":    {"length": "mfi_length"},
+    "cmf":    {"length": "cmf_length"},
+    "obv":    {"signal": "obv_signal"},
+    "atr":    {"length": "atr_length"},
+    "vwap":   {"std_mult": "vwap_std_mult", "period": "vwap_period"},
+    "macd":   {"fast": "macd_fast", "slow": "macd_slow", "signal": "macd_signal"},
+    "stoch":  {"k": "stoch_k", "d": "stoch_d", "smooth_k": "stoch_smooth_k"},
+}
+
+
 def _build_engine(df, indicator_list: list, timeframe: str = "1Day",
                   symbol: str = "") -> tuple[IndicatorEngine, list[str]]:
     engine = IndicatorEngine(df)
     warnings: list[str] = []
     seen: set[tuple[str, str]] = set()
+    validated: list[tuple[str, str, dict]] = []
+    active_params: dict = {}
 
     for item in indicator_list:
         if not isinstance(item, dict):
@@ -292,9 +313,24 @@ def _build_engine(df, indicator_list: list, timeframe: str = "1Day",
         if dedupe_key in seen:
             continue
         seen.add(dedupe_key)
+        validated.append((fn, method, kw))
 
+        # Record first-seen edited params so squeeze & combo signals match the overlay.
+        for src_k, dst_k in _PARAM_PASS_MAP.get(fn, {}).items():
+            if src_k in kw and dst_k not in active_params:
+                active_params[dst_k] = kw[src_k]
+
+    for fn, method, kw in validated:
+        call_kw = dict(kw)
+        if fn == "sig" and active_params:
+            call_kw["params"] = active_params
+        elif fn == "sqz" and active_params:
+            for src_k, dst_k in (("bb_length", "bb_period"), ("bb_std", "bb_mult"),
+                                 ("kc_length", "kc_period"), ("kc_scalar", "kc_mult")):
+                if src_k in active_params:
+                    call_kw[dst_k] = active_params[src_k]
         try:
-            getattr(engine, method)(**kw)
+            getattr(engine, method)(**call_kw)
         except Exception as e:
             log.warning("indicator %s%s failed: %s", fn, kw, e)
             warnings.append(f"{fn}: {e}")
@@ -327,6 +363,12 @@ def get_chart(symbol: str):
         return jsonify({"error": "horizon must be an integer"}), 400
     horizon = max(1, min(horizon, 100))
 
+    try:
+        cost_bps = float(request.args.get("cost_bps", DEFAULT_COST_BPS))
+    except ValueError:
+        return jsonify({"error": "cost_bps must be a number"}), 400
+    cost_bps = max(0.0, min(cost_bps, 100.0))
+
     warnings: list[str] = []
     raw_indicators = request.args.get("indicators")
     if preset in INDICATOR_PRESETS:
@@ -348,7 +390,7 @@ def get_chart(symbol: str):
         df = ds.get_bars(symbol, timeframe, limit=limit + WARMUP_BARS)
         engine, build_warnings = _build_engine(df, indicator_list, timeframe, symbol)
         # Scored before trimming: it needs the bars after each marker and a warm ATR.
-        stats = engine.signal_stats(horizon=horizon, last=limit)
+        stats = engine.signal_stats(horizon=horizon, last=limit, cost_bps=cost_bps)
         payload = engine.tail(limit).serialize()
         payload["stats"] = stats
         payload["warnings"] = warnings + build_warnings

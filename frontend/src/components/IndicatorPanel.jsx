@@ -7,6 +7,8 @@ const BASE_INDICATORS = [
   { fn: "ema",    label: "EMA" },
   { fn: "sma",    label: "SMA" },
   { fn: "bbands", label: "Bollinger Bands" },
+  { fn: "bbp",    label: "Bollinger %B" },
+  { fn: "bbw",    label: "Bollinger Bandwidth" },
   { fn: "rsi",    label: "RSI" },
   { fn: "macd",   label: "MACD" },
   { fn: "atr",    label: "ATR" },
@@ -41,6 +43,7 @@ const PARAM_META = {
   period:     { label: "Period",   default: 14 },
   smooth:     { label: "Smooth",   default: 3 },
   cum_period: { label: "Cum Bars", default: 20 },
+  sqz_window: { label: "Sqz Win",  default: 50 },
   anchor:     { label: "Anchor",   default: "" },
 };
 
@@ -68,7 +71,7 @@ const GROUPS = [
   { key: "ma",         label: "Moving Averages", fns: ["ema", "sma", "tma"] },
   { key: "osc",        label: "Oscillators",     fns: ["rsi", "macd", "stoch", "mom", "sqz", "mfi"] },
   { key: "trend",      label: "Trend & Regime",  fns: ["adx", "mrd"] },
-  { key: "volatility", label: "Volatility",      fns: ["atr", "bbands", "kc"] },
+  { key: "volatility", label: "Volatility",      fns: ["atr", "bbands", "bbp", "bbw", "kc"] },
   { key: "volume",     label: "Volume",          fns: ["vwap", "vol", "obv", "cmf", "vdelta"] },
 ];
 

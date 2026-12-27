@@ -3,6 +3,7 @@ import { useState } from "react";
 const COLLAPSE_KEY = "tv.scorecard";
 const MIN_SAMPLE = 5;
 const HORIZONS = [5, 10, 20];
+const COSTS = [0, 10, 25];
 
 function readCollapsed() {
   try { return localStorage.getItem(COLLAPSE_KEY) === "1"; } catch { return false; }
@@ -31,6 +32,22 @@ function Side({ label, arrow, color, s, base }) {
           {s.median_mae_atr != null && (
             <span className="text-[#8b949e]">· dd <span className="text-white">{s.median_mae_atr.toFixed(1)} ATR</span></span>
           )}
+          {s.expectancy_pct != null && (
+            <span className="text-[#8b949e]">
+              · exp{" "}
+              <span className={s.expectancy_pct > 0 ? "text-accent-green" : s.expectancy_pct < 0 ? "text-accent-red" : "text-white"}>
+                {signed(s.expectancy_pct)}
+              </span>
+            </span>
+          )}
+          {s.expectancy_pct != null && (
+            <span className="text-[#8b949e]">
+              · PF{" "}
+              <span className="text-white">
+                {s.profit_factor != null ? s.profit_factor.toFixed(2) : (s.expectancy_pct > 0 ? "∞" : "0.00")}
+              </span>
+            </span>
+          )}
           {s.open > 0 && <span className="text-[#8b949e]">· {s.open} open</span>}
         </>
       )}
@@ -40,7 +57,9 @@ function Side({ label, arrow, color, s, base }) {
 
 // What price did N bars after each combo marker, on the loaded bars. Positioned
 // top-right (left of the 80px price axis) so it never overlaps the top-left legend.
-export default function SignalScorecard({ stats, horizon = 10, onHorizonChange }) {
+export default function SignalScorecard({
+  stats, horizon = 10, onHorizonChange, costBps = 10, onCostBpsChange,
+}) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const entries = Object.entries(stats ?? {});
   if (!entries.length) return null;
@@ -59,22 +78,44 @@ export default function SignalScorecard({ stats, horizon = 10, onHorizonChange }
           <span className="uppercase tracking-wider">Scorecard</span>
           {collapsed && <span className="normal-case">· {entries.map(([k]) => k).join(", ")}</span>}
         </button>
-        {!collapsed && onHorizonChange && (
-          <div className="flex items-center gap-0.5" onClick={e => e.stopPropagation()}>
-            <span className="text-[#8b949e] mr-1">bars:</span>
-            {HORIZONS.map(h => (
-              <button
-                key={h}
-                onClick={() => onHorizonChange(h)}
-                className={`px-1 py-0.25 rounded transition-colors ${
-                  horizon === h
-                    ? "bg-accent-cyan text-surface-0 font-bold"
-                    : "text-[#8b949e] hover:text-white hover:bg-surface-2"
-                }`}
-              >
-                {h}
-              </button>
-            ))}
+        {!collapsed && (onHorizonChange || onCostBpsChange) && (
+          <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
+            {onHorizonChange && (
+              <div className="flex items-center gap-0.5">
+                <span className="text-[#8b949e] mr-1">bars:</span>
+                {HORIZONS.map(h => (
+                  <button
+                    key={h}
+                    onClick={() => onHorizonChange(h)}
+                    className={`px-1 py-0.25 rounded transition-colors ${
+                      horizon === h
+                        ? "bg-accent-cyan text-surface-0 font-bold"
+                        : "text-[#8b949e] hover:text-white hover:bg-surface-2"
+                    }`}
+                  >
+                    {h}
+                  </button>
+                ))}
+              </div>
+            )}
+            {onCostBpsChange && (
+              <div className="flex items-center gap-0.5">
+                <span className="text-[#8b949e] mr-1">bps:</span>
+                {COSTS.map(c => (
+                  <button
+                    key={c}
+                    onClick={() => onCostBpsChange(c)}
+                    className={`px-1 py-0.25 rounded transition-colors ${
+                      costBps === c
+                        ? "bg-accent-cyan text-surface-0 font-bold"
+                        : "text-[#8b949e] hover:text-white hover:bg-surface-2"
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -94,7 +135,11 @@ export default function SignalScorecard({ stats, horizon = 10, onHorizonChange }
               )}
             </div>
           ))}
-          <span className="text-[#8b949e] opacity-70">In-sample on the loaded bars · no costs · not a backtest</span>
+          <span className="text-[#8b949e] opacity-70">
+            {costBps > 0
+              ? `In-sample · net of ${costBps} bps RT · not a backtest`
+              : "In-sample · gross (0 bps) · not a backtest"}
+          </span>
         </div>
       )}
     </div>

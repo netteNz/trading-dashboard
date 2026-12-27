@@ -77,3 +77,88 @@ def test_cache_is_bounded(counted, monkeypatch):
     for n in range(10, 16):
         ds.get_bars("SPY", "1Day", n)
     assert len(ds._cache) <= 3
+
+
+def test_concurrent_misses_coalesce_into_single_fetch(monkeypatch):
+    import threading
+
+    ds = DataSource(provider="yfinance")
+    started = threading.Event()
+    release = threading.Event()
+    count_lock = threading.Lock()
+    calls = 0
+
+    def slow_fetch(symbol, tf, limit):
+        nonlocal calls
+        with count_lock:
+            calls += 1
+        started.set()
+        release.wait(timeout=5)
+        return make_bars(pd.date_range("2025-01-02", periods=limit, freq="B", tz="UTC"))
+
+    monkeypatch.setattr(ds, "_get_bars_yfinance", slow_fetch)
+    results = []
+    errors = []
+
+    def worker():
+        try:
+            results.append(ds.get_bars("SPY", "1Day", 30))
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker) for _ in range(5)]
+    for t in threads:
+        t.start()
+    assert started.wait(timeout=5)
+    release.set()
+    for t in threads:
+        t.join(timeout=5)
+
+    assert not errors
+    assert calls == 1
+    assert len(results) == 5
+    for frame in results[1:]:
+        pd.testing.assert_frame_equal(results[0], frame)
+    # Returned frames remain independent copies.
+    results[0]["close"] = 0.0
+    assert (results[1]["close"] != 0.0).all()
+
+
+def test_concurrent_error_wakes_waiters_and_is_not_cached(monkeypatch):
+    import threading
+
+    ds = DataSource(provider="yfinance")
+    started = threading.Event()
+    release = threading.Event()
+    calls = 0
+    count_lock = threading.Lock()
+
+    def boom(symbol, tf, limit):
+        nonlocal calls
+        with count_lock:
+            calls += 1
+        started.set()
+        release.wait(timeout=5)
+        raise ValueError("upstream down")
+
+    monkeypatch.setattr(ds, "_get_bars_yfinance", boom)
+    errors = []
+
+    def worker():
+        try:
+            ds.get_bars("SPY", "1Day", 20)
+        except ValueError as e:
+            errors.append(str(e))
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    assert started.wait(timeout=5)
+    release.set()
+    for t in threads:
+        t.join(timeout=5)
+
+    assert calls == 1
+    assert len(errors) == 4
+    assert ("SPY", "1Day", 20) not in ds._cache
+    assert not ds._inflight

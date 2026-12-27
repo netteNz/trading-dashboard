@@ -6,7 +6,8 @@ import {
   PriceScaleMode,
   LineType,
 } from "lightweight-charts";
-import { mergeTick, rlTradeMarkers, TF_SECONDS } from "../lib/bars";
+import { mergeTick, rlTradeMarkers, heikinAshi, heikinAshiBar, TF_SECONDS } from "../lib/bars";
+import { BandFillPrimitive } from "../lib/bandFillPrimitive";
 
 const CHART_THEME = {
   layout: {
@@ -106,18 +107,34 @@ const EYE_OFF_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none"
 
 export default function TradingChart({
   data, lastTick, rlSignals = [], showSignals = true, timeframe, viewKey,
-  priceScaleMode = "normal", resetZoomNonce = 0,
+  priceScaleMode = "normal", chartType = "candles", priceLevels = [],
+  drawLevelMode = false, onAddLevel, resetZoomNonce = 0, hasScorecard = false, onNewBar,
 }) {
   const containerRef = useRef(null);
   const chartRef     = useRef(null);
   const seriesMap    = useRef({});
   const panesRef     = useRef({});   // pane index → { chart, el } (sub-charts)
+  const primitivesRef = useRef([]);  // attached series primitives (band fills)
+  const levelLinesRef = useRef([]);  // persistent horizontal S/R price line handles
+  const prevHaRef    = useRef(null); // previous completed Heikin-Ashi bar for live ticks
+  const candlesRef   = useRef([]);   // filtered candles for decoupled marker effect
+  const legendElRef  = useRef(null);
   const liveBarRef   = useRef(null); // the bar live ticks are merged into
   const viewRef      = useRef({ key: null, range: null });
   const layoutRef    = useRef(null);
   const candleCountRef = useRef(0);
   const scaleModeRef = useRef(priceScaleMode);
   scaleModeRef.current = priceScaleMode;
+  const chartTypeRef = useRef(chartType);
+  chartTypeRef.current = chartType;
+  const drawLevelModeRef = useRef(drawLevelMode);
+  drawLevelModeRef.current = drawLevelMode;
+  const onAddLevelRef = useRef(onAddLevel);
+  onAddLevelRef.current = onAddLevel;
+  const hasScorecardRef = useRef(hasScorecard);
+  hasScorecardRef.current = hasScorecard;
+  const onNewBarRef = useRef(onNewBar);
+  onNewBarRef.current = onNewBar;
   if (layoutRef.current === null) layoutRef.current = loadLayout();
 
   const buildChart = useCallback(() => {
@@ -140,17 +157,46 @@ export default function TradingChart({
     });
     chartRef.current = chart;
     candleCountRef.current = candles.length;
+    candlesRef.current = candles;
 
-    const candleSeries = chart.addCandlestickSeries({
-      upColor:          "#22c55e",
-      downColor:        "#ef4444",
-      borderUpColor:    "#22c55e",
-      borderDownColor:  "#ef4444",
-      wickUpColor:      "#22c55e",
-      wickDownColor:    "#ef4444",
-    });
-    candleSeries.setData(candles.map(d => ({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close })));
+    levelLinesRef.current = [];
+    let candleSeries;
+    if (chartType === "line") {
+      candleSeries = chart.addLineSeries({
+        color: "#38bdf8",
+        lineWidth: 2,
+        priceLineVisible: true,
+        lastValueVisible: true,
+      });
+      candleSeries.setData(candles.map(d => ({ time: d.time, value: d.close })));
+      prevHaRef.current = null;
+    } else {
+      const hollow = chartType === "hollow";
+      candleSeries = chart.addCandlestickSeries({
+        upColor:         hollow ? "#0d1117" : "#22c55e",
+        downColor:       "#ef4444",
+        borderUpColor:   "#22c55e",
+        borderDownColor: "#ef4444",
+        wickUpColor:     "#22c55e",
+        wickDownColor:   "#ef4444",
+      });
+      if (chartType === "heikin") {
+        const ha = heikinAshi(candles);
+        candleSeries.setData(ha);
+        prevHaRef.current = ha.length >= 2 ? ha[ha.length - 2] : null;
+      } else {
+        candleSeries.setData(candles.map(d => ({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close })));
+        prevHaRef.current = null;
+      }
+    }
     seriesMap.current["__candles__"] = candleSeries;
+
+    chart.subscribeClick(param => {
+      if ((drawLevelModeRef.current || param.sourceEvent?.shiftKey) && param.point?.y != null) {
+        const price = candleSeries.coordinateToPrice(param.point.y);
+        if (price != null && Number.isFinite(price)) onAddLevelRef.current?.(price);
+      }
+    });
 
     const last = candles[candles.length - 1];
     liveBarRef.current = last
@@ -158,44 +204,49 @@ export default function TradingChart({
       : null;
 
     // ── Pane 0 overlays (main chart) + markers ──────────────────────────────
-    const markers = [];
-    for (const ind of indicators.filter(i => i.pane === 0)) {
-      if (ind.type === "scatter") {
-        if (!showSignals) continue;
-        const buy = ind.key.includes("BUY");
-        for (const d of candles) {
-          if (d[ind.key] == null) continue;
-          markers.push({
-            time: d.time,
-            position: buy ? "belowBar" : "aboveBar",
-            color: ind.color,
-            shape: buy ? "arrowUp" : "arrowDown",
-            text: ind.label,
-          });
-        }
-      } else {
-        const series = chart.addLineSeries({
-          color:     ind.color,
-          lineWidth: 1.5,
-          lineStyle: lineStyleFromStr(ind.lineStyle),
-          lineType:  LineType.Curved,
-          title:     ind.label,
-          priceLineVisible: false,
-          lastValueVisible: true,
-        });
-        series.setData(seriesData(candles, ind.key));
-        seriesMap.current[ind.key] = series;
+    primitivesRef.current = [];
+    const pane0 = indicators.filter(i => i.pane === 0);
+    // Use straight segments for every series in a filled band group so the canvas
+    // fill polygon aligns pixel-for-pixel with the outer lines at any zoom level.
+    const bandGroups = new Set(pane0.filter(i => i.fillTo && i.group).map(i => i.group));
+    const bandKeys = new Set();
+    for (const ind of pane0) {
+      if (ind.fillTo) {
+        bandKeys.add(ind.key);
+        bandKeys.add(ind.fillTo);
       }
+      if (ind.group && bandGroups.has(ind.group)) bandKeys.add(ind.key);
     }
 
-    // RL signals are daily decisions; on intraday/weekly charts they'd be
-    // snapped onto the wrong bars, so they're only drawn on 1D.
-    if (timeframe === "1Day" && candles.length) {
-      markers.push(...rlTradeMarkers(rlSignals, candles[0].time, last.time));
+    for (const ind of pane0) {
+      if (ind.type === "scatter") continue; // Rendered by the decoupled marker effect.
+      const lastValVis = ind.lastValueVisible ?? true;
+      const series = chart.addLineSeries({
+        color:     ind.color,
+        lineWidth: ind.lineWidth ?? 1.5,
+        lineStyle: lineStyleFromStr(ind.lineStyle),
+        lineType:  bandKeys.has(ind.key) ? LineType.Simple : LineType.Curved,
+        // Lightweight Charts renders `title` on the right axis even when lastValueVisible is false.
+        title:     lastValVis ? (ind.groupLabel ?? ind.label) : "",
+        priceLineVisible: false,
+        lastValueVisible: lastValVis,
+      });
+      series.setData(seriesData(candles, ind.key));
+      seriesMap.current[ind.key] = series;
     }
-    if (markers.length) {
-      markers.sort((a, b) => a.time - b.time);
-      candleSeries.setMarkers(markers);
+
+    // Attach band fill primitives after every pane-0 series exists so upper/lower
+    // pairs can each convert prices against their own series baseline (% mode).
+    for (const ind of pane0) {
+      if (ind.fillTo && ind.fillColor) {
+        const upperSeries = seriesMap.current[ind.key];
+        const lowerSeries = seriesMap.current[ind.fillTo];
+        if (upperSeries && lowerSeries) {
+          const prim = new BandFillPrimitive(candles, ind.key, ind.fillTo, ind.fillColor, lowerSeries);
+          upperSeries.attachPrimitive(prim);
+          primitivesRef.current.push(prim);
+        }
+      }
     }
 
     // ── Sub-pane charts (pane > 0), stacked in ascending pane order ─────────
@@ -203,7 +254,7 @@ export default function TradingChart({
       .sort((a, b) => a - b);
     const layout = layoutRef.current;
     // Main first, then sub-panes top to bottom.
-    const panes = [{ id: "main", chart }];
+    const panes = [{ id: "main", chart, primarySeries: candleSeries, primaryKey: "close" }];
     const weightOf = (p) => layout.weights[p.id]
       ?? (p.id === "main" ? Math.max(1, subPaneIndices.length) * MAIN_SHARE / (1 - MAIN_SHARE) : 1);
     const isHidden = (p) => p.id !== "main" && !!layout.hidden[p.id];
@@ -361,6 +412,12 @@ export default function TradingChart({
           series.setData(seriesData(candles, ind.key, ind.colorMap, ind.colorMode));
         }
         seriesMap.current[ind.key] = series;
+        // Track the first non-squeezeDots series per sub-pane for crosshair mirroring.
+        if (!pane.primarySeries || (pane.primaryIsDots && ind.type !== "squeezeDots")) {
+          pane.primarySeries = series;
+          pane.primaryKey = ind.key;
+          pane.primaryIsDots = ind.type === "squeezeDots";
+        }
 
         for (const level of ind.levels ?? []) {
           series.createPriceLine({
@@ -393,7 +450,9 @@ export default function TradingChart({
     const legendEl = document.createElement("div");
     legendEl.style.cssText = "position:absolute;left:8px;top:6px;z-index:3;pointer-events:none;"
       + "font:10px 'JetBrains Mono',monospace;background:rgba(13,17,23,0.78);padding:2px 6px;"
-      + "border-radius:3px;max-width:calc(100% - 96px);display:flex;flex-wrap:wrap;gap:8px;line-height:1.4";
+      + "border-radius:3px;display:flex;flex-wrap:wrap;gap:8px;line-height:1.4";
+    legendEl.style.maxWidth = hasScorecardRef.current ? "calc(100% - 380px)" : "calc(100% - 96px)";
+    legendElRef.current = legendEl;
     containerRef.current.appendChild(legendEl);
 
     const makeSpan = (text, color) => {
@@ -413,7 +472,24 @@ export default function TradingChart({
           makeSpan(`C ${fmtPrice(bar.close)}`, "#e6edf3"),
           makeSpan(`V ${fmtVol(bar.volume)}`, "#fbbf24"),
         );
+        const seenGroups = new Set();
         for (const ind of mainInds) {
+          if (ind.group) {
+            if (seenGroups.has(ind.group)) continue;
+            seenGroups.add(ind.group);
+            const members = mainInds.filter(m => m.group === ind.group);
+            const vals = members.filter(m => bar[m.key] != null);
+            if (!vals.length) continue;
+            const primary = members.find(m => m.lastValueVisible) ?? members[0];
+            const cluster = document.createElement("span");
+            cluster.style.cssText = "display:inline-flex;gap:5px";
+            cluster.append(makeSpan(ind.groupLabel ?? ind.label, primary.color));
+            for (const m of vals) {
+              cluster.append(makeSpan(`${m.shortLabel ?? m.label} ${fmtPrice(bar[m.key])}`, m.color));
+            }
+            legendEl.append(cluster);
+            continue;
+          }
           const val = bar[ind.key];
           if (val != null) legendEl.append(makeSpan(`${ind.label} ${fmtPrice(val)}`, ind.color));
         }
@@ -438,17 +514,37 @@ export default function TradingChart({
     };
 
     let lastShownTime = null;
+    let syncingCrosshair = false;
     renderLegend(lastCandle);
-    for (const source of allCharts) {
-      source.subscribeCrosshairMove(param => {
+    for (const sourcePane of panes) {
+      sourcePane.chart.subscribeCrosshairMove(param => {
+        if (syncingCrosshair) return;
         const t = param?.time;
         if (t != null && candleByTime.has(t)) {
-          if (t === lastShownTime) return;
-          lastShownTime = t;
-          renderLegend(candleByTime.get(t));
+          const bar = candleByTime.get(t);
+          if (t !== lastShownTime) {
+            lastShownTime = t;
+            renderLegend(bar);
+          }
+          syncingCrosshair = true;
+          for (const target of panes) {
+            if (target === sourcePane || isHidden(target) || !target.primarySeries) continue;
+            const val = bar[target.primaryKey];
+            target.chart.setCrosshairPosition(
+              val != null && Number.isFinite(val) ? val : 0,
+              t,
+              target.primarySeries,
+            );
+          }
+          syncingCrosshair = false;
         } else if (lastShownTime !== null) {
           lastShownTime = null;
           renderLegend(lastCandle);
+          syncingCrosshair = true;
+          for (const target of panes) {
+            if (target !== sourcePane && !isHidden(target)) target.chart.clearCrosshairPosition();
+          }
+          syncingCrosshair = false;
         }
       });
     }
@@ -500,14 +596,83 @@ export default function TradingChart({
       chartRef.current  = null;
       seriesMap.current = {};
       panesRef.current  = {};
+      primitivesRef.current = [];
+      levelLinesRef.current = [];
+      prevHaRef.current = null;
+      candlesRef.current = [];
+      legendElRef.current = null;
     };
-  }, [data, rlSignals, showSignals, timeframe, viewKey]);
+  }, [data, viewKey, chartType]);
 
   useEffect(() => buildChart(), [buildChart]);
+
+  // Sync persistent horizontal S/R price lines without rebuilding charts.
+  useEffect(() => {
+    const candleSeries = seriesMap.current["__candles__"];
+    if (!candleSeries) return;
+    for (const line of levelLinesRef.current) {
+      try { candleSeries.removePriceLine(line); } catch { /* series already torn down */ }
+    }
+    levelLinesRef.current = (priceLevels ?? []).map(price =>
+      candleSeries.createPriceLine({
+        price,
+        color: "#fbbf24",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "S/R",
+      }),
+    );
+  }, [priceLevels, data, chartType]);
+
+  useEffect(() => {
+    if (containerRef.current) {
+      containerRef.current.style.cursor = drawLevelMode ? "crosshair" : "";
+    }
+  }, [drawLevelMode]);
+
+  // Update BUY/SELL and RL trade markers without rebuilding the chart stack.
+  useEffect(() => {
+    const candleSeries = seriesMap.current["__candles__"];
+    const candles = candlesRef.current;
+    if (!candleSeries || !data) return;
+
+    const markers = [];
+    if (showSignals) {
+      for (const ind of data.indicators.filter(i => i.pane === 0 && i.type === "scatter")) {
+        const buy = ind.key.includes("BUY");
+        for (const d of candles) {
+          if (d[ind.key] == null) continue;
+          markers.push({
+            time: d.time,
+            position: buy ? "belowBar" : "aboveBar",
+            color: ind.color,
+            shape: buy ? "arrowUp" : "arrowDown",
+            text: ind.label,
+          });
+        }
+      }
+    }
+    // RL signals are daily decisions; on intraday/weekly charts they'd be
+    // snapped onto the wrong bars, so they're only drawn on 1D.
+    if (timeframe === "1Day" && candles.length) {
+      markers.push(...rlTradeMarkers(rlSignals, candles[0].time, candles[candles.length - 1].time));
+    }
+    markers.sort((a, b) => a.time - b.time);
+    candleSeries.setMarkers(markers);
+  }, [data, rlSignals, showSignals, timeframe]);
+
+  // Reserve room on the top-right when SignalScorecard is visible so the legend wraps cleanly.
+  useEffect(() => {
+    if (legendElRef.current) {
+      legendElRef.current.style.maxWidth = hasScorecard ? "calc(100% - 380px)" : "calc(100% - 96px)";
+    }
+  }, [hasScorecard]);
 
   // Switch Linear / Log / % scale without rebuilding the chart or losing zoom.
   useEffect(() => {
     chartRef.current?.priceScale("right").applyOptions({ mode: toPriceScaleMode(priceScaleMode) });
+    for (const p of primitivesRef.current) p.requestUpdate();
   }, [priceScaleMode]);
 
   // Reset zoom back to the most recent DEFAULT_VISIBLE_BARS bars.
@@ -533,10 +698,23 @@ export default function TradingChart({
   useEffect(() => {
     const series = seriesMap.current["__candles__"];
     if (!lastTick || !series) return;
+    const prevTime = liveBarRef.current?.time;
     const merged = mergeTick(liveBarRef.current, lastTick, TF_SECONDS[timeframe]);
     if (!merged) return;
     liveBarRef.current = merged;
-    series.update({ time: merged.time, open: merged.open, high: merged.high, low: merged.low, close: merged.close });
+    if (chartTypeRef.current === "line") {
+      series.update({ time: merged.time, value: merged.close });
+    } else if (chartTypeRef.current === "heikin") {
+      const haBar = heikinAshiBar(merged, prevHaRef.current);
+      if (prevTime != null && merged.time > prevTime) prevHaRef.current = haBar;
+      series.update(haBar);
+    } else {
+      series.update({ time: merged.time, open: merged.open, high: merged.high, low: merged.low, close: merged.close });
+    }
+    // Silently refresh overlays when a live tick rolls onto a new bar.
+    if (prevTime != null && merged.time > prevTime) {
+      onNewBarRef.current?.();
+    }
   }, [lastTick, timeframe]);
 
   return (

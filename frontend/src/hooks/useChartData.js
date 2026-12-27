@@ -4,7 +4,7 @@ import { apiFetch } from "../lib/api";
 
 // `enabled` holds the first fetch until the indicator list is known (otherwise
 // the first load fetched once with [] and again with the preset).
-export function useChartData(symbol, timeframe, indicators, enabled = true, horizon = 10) {
+export function useChartData(symbol, timeframe, indicators, enabled = true, horizon = 10, costBps = 10) {
   const [data,    setData]    = useState(null);
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState(null);
@@ -17,27 +17,34 @@ export function useChartData(symbol, timeframe, indicators, enabled = true, hori
     if (!symbol || !enabled) return;
 
     if (abortRef.current) abortRef.current.abort();
-    abortRef.current = new AbortController();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     setLoading(true);
     setError(null);
 
     try {
-      const url = `/api/chart/${symbol}?tf=${timeframe}&limit=600&horizon=${horizon}&indicators=${encodeURIComponent(indicatorsJson)}`;
-      const res = await apiFetch(url, { signal: abortRef.current.signal });
+      const url = `/api/chart/${symbol}?tf=${timeframe}&limit=600&horizon=${horizon}&cost_bps=${costBps}&indicators=${encodeURIComponent(indicatorsJson)}`;
+      const res = await apiFetch(url, { signal: controller.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       // Tag the payload with what it was fetched for, so the chart can tell an
       // indicator change (keep zoom) from a new symbol/timeframe (reset view).
-      setData({ ...json, symbol, timeframe });
+      if (abortRef.current === controller) {
+        setData({ ...json, symbol, timeframe });
+      }
     } catch (e) {
-      if (e.name !== "AbortError") setError(e.message);
+      if (e.name !== "AbortError" && abortRef.current === controller) setError(e.message);
     } finally {
-      setLoading(false);
+      // Only clear loading for the latest request so an aborted fetch never hides the spinner.
+      if (abortRef.current === controller) setLoading(false);
     }
-  }, [symbol, timeframe, indicatorsJson, enabled, horizon]);
+  }, [symbol, timeframe, indicatorsJson, enabled, horizon, costBps]);
 
-  useEffect(() => { fetch_(); }, [fetch_]);
+  useEffect(() => {
+    fetch_();
+    return () => abortRef.current?.abort();
+  }, [fetch_]);
 
   return { data, loading, error, refetch: fetch_ };
 }

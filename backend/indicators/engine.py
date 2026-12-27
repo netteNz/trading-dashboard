@@ -4,6 +4,7 @@ import pandas as pd
 import numpy as np
 import pandas_ta as ta
 
+from indicators.helpers import money_flow_index, safe_series
 from indicators.custom.vwap_band import vwap_band
 from indicators.custom.momentum  import momentum_oscillator, squeeze_momentum
 from indicators.custom.triple_ma import triple_ma
@@ -44,7 +45,7 @@ class IndicatorEngine:
     def add_ema(self, length: int = 20, color: str = None) -> "IndicatorEngine":
         col = f"EMA_{length}"
         col += self._suffix(col)
-        self.df[col] = ta.ema(self.df["close"], length=length)
+        self.df[col] = safe_series(ta.ema(self.df["close"], length=length), self.df.index)
         self._indicator_meta.append({"key": col, "type": "line", "pane": 0,
                                      "color": color or self._auto_color(col), "label": f"EMA {length}"})
         return self
@@ -52,30 +53,70 @@ class IndicatorEngine:
     def add_sma(self, length: int = 20, color: str = None) -> "IndicatorEngine":
         col = f"SMA_{length}"
         col += self._suffix(col)
-        self.df[col] = ta.sma(self.df["close"], length=length)
+        self.df[col] = safe_series(ta.sma(self.df["close"], length=length), self.df.index)
         self._indicator_meta.append({"key": col, "type": "line", "pane": 0,
                                      "color": color or self._auto_color(col), "label": f"SMA {length}"})
         return self
 
+    _BB_PALETTES = [
+        {"band": "#60a5fab3", "mid": "#93c5fd", "fill": "rgba(59, 130, 246, 0.09)"},
+        {"band": "#a78bfab3", "mid": "#c4b5fd", "fill": "rgba(167, 139, 250, 0.08)"},
+        {"band": "#f59e0bb3", "mid": "#fcd34d", "fill": "rgba(245, 158, 11, 0.07)"},
+        {"band": "#2dd4bfb3", "mid": "#5eead4", "fill": "rgba(45, 212, 191, 0.07)"},
+    ]
+
     def add_bbands(self, length: int = 20, std: float = 2.0) -> "IndicatorEngine":
-        bb = ta.bbands(self.df["close"], length=length, std=std)
+        # pandas-ta 0.4.x expects lower_std/upper_std (std= is silently ignored);
+        # ddof=0 matches John Bollinger / TradingView population std.
+        bb = ta.bbands(self.df["close"], length=length, lower_std=std, upper_std=std, ddof=0)
         if bb is not None:
             sfx = self._suffix("BB_UPPER")
+            # Suffix is "" for instance 0, "_2" for instance 1, "_3" for instance 2, ...
+            idx = 0 if not sfx else int(sfx[1:]) - 1
+            pal = self._BB_PALETTES[idx % len(self._BB_PALETTES)]
+            tag = f"BB({length},{std:g})"
+
             upper_col = [c for c in bb.columns if "BBU" in c][0]
             mid_col   = [c for c in bb.columns if "BBM" in c][0]
             lower_col = [c for c in bb.columns if "BBL" in c][0]
-            self.df["BB_UPPER" + sfx] = bb[upper_col]
-            self.df["BB_MID"   + sfx] = bb[mid_col]
-            self.df["BB_LOWER" + sfx] = bb[lower_col]
-            for key, label in [("BB_UPPER", "BB Upper"), ("BB_MID", "BB Mid"), ("BB_LOWER", "BB Lower")]:
-                self._indicator_meta.append({"key": key + sfx, "type": "line", "pane": 0,
-                                             "color": "#64748b", "label": label, "lineStyle": "dashed"})
+
+            upper_key = "BB_UPPER" + sfx
+            mid_key   = "BB_MID"   + sfx
+            lower_key = "BB_LOWER" + sfx
+            group_id  = "BB" + sfx
+
+            self.df[upper_key] = bb[upper_col]
+            self.df[mid_key]   = bb[mid_col]
+            self.df[lower_key] = bb[lower_col]
+
+            # Keep exactly 3 meta entries per instance; fill attaches to BB_UPPER via fillTo.
+            self._indicator_meta.extend([
+                {
+                    "key": upper_key, "type": "line", "pane": 0,
+                    "color": pal["band"], "label": f"{tag} Upper",
+                    "lineWidth": 1, "lastValueVisible": False,
+                    "fillTo": lower_key, "fillColor": pal["fill"],
+                    "group": group_id, "groupLabel": tag, "shortLabel": "U",
+                },
+                {
+                    "key": mid_key, "type": "line", "pane": 0,
+                    "color": pal["mid"], "label": f"{tag} Mid",
+                    "lineStyle": "dashed", "lineWidth": 1.5, "lastValueVisible": True,
+                    "group": group_id, "groupLabel": tag, "shortLabel": "M",
+                },
+                {
+                    "key": lower_key, "type": "line", "pane": 0,
+                    "color": pal["band"], "label": f"{tag} Lower",
+                    "lineWidth": 1, "lastValueVisible": False,
+                    "group": group_id, "groupLabel": tag, "shortLabel": "L",
+                },
+            ])
         return self
 
     def add_rsi(self, length: int = 14) -> "IndicatorEngine":
         col = f"RSI_{length}"
         col += self._suffix(col)
-        self.df[col] = ta.rsi(self.df["close"], length=length)
+        self.df[col] = safe_series(ta.rsi(self.df["close"], length=length), self.df.index)
         self._indicator_meta.append({"key": col, "type": "line", "pane": 1,
                                      "color": "#a78bfa", "label": f"RSI {length}",
                                      "levels": [{"value": 70, "color": "#ef4444"},
@@ -84,6 +125,8 @@ class IndicatorEngine:
         return self
 
     def add_macd(self, fast: int = 12, slow: int = 26, signal: int = 9) -> "IndicatorEngine":
+        if fast >= slow:
+            raise ValueError(f"macd requires fast < slow, got fast={fast}, slow={slow}")
         macd = ta.macd(self.df["close"], fast=fast, slow=slow, signal=signal)
         if macd is not None:
             sfx = self._suffix("MACD")
@@ -102,7 +145,10 @@ class IndicatorEngine:
     def add_atr(self, length: int = 14) -> "IndicatorEngine":
         col = f"ATR_{length}"
         col += self._suffix(col)
-        self.df[col] = ta.atr(self.df["high"], self.df["low"], self.df["close"], length=length)
+        self.df[col] = safe_series(
+            ta.atr(self.df["high"], self.df["low"], self.df["close"], length=length),
+            self.df.index,
+        )
         self._indicator_meta.append({"key": col, "type": "line", "pane": 3,
                                      "color": "#fbbf24", "label": f"ATR {length}"})
         return self
@@ -123,7 +169,8 @@ class IndicatorEngine:
         return self
 
     def add_adx(self, length: int = 14) -> "IndicatorEngine":
-        adx = ta.adx(self.df["high"], self.df["low"], self.df["close"], length=length)
+        # tvmode=True matches Wilder/TradingView ADX seeding (first value at bar 2*length - 1).
+        adx = ta.adx(self.df["high"], self.df["low"], self.df["close"], length=length, tvmode=True)
         if adx is not None:
             sfx = self._suffix(f"ADX_{length}")
             # ta.adx also returns ADXR_*; pick by prefix, not by formatted name.
@@ -143,20 +190,48 @@ class IndicatorEngine:
         kc = ta.kc(self.df["high"], self.df["low"], self.df["close"], length=length, scalar=scalar)
         if kc is not None:
             sfx = self._suffix("KC_UPPER")
+            tag = f"KC({length},{scalar:g})"
+            group_id = "KC" + sfx
             # Column names embed the scalar as written (KCLe_20_2 vs KCLe_20_2.0): match on prefix.
-            for prefix, base, label in [("KCU", "KC_UPPER", "KC Upper"), ("KCB", "KC_MID", "KC Mid"),
-                                        ("KCL", "KC_LOWER", "KC Lower")]:
-                src = [c for c in kc.columns if c.startswith(prefix)][0]
-                self.df[base + sfx] = kc[src]
-                self._indicator_meta.append({"key": base + sfx, "type": "line", "pane": 0,
-                                             "color": "#2dd4bf", "label": label, "lineStyle": "dotted"})
+            upper_src = [c for c in kc.columns if c.startswith("KCU")][0]
+            mid_src   = [c for c in kc.columns if c.startswith("KCB")][0]
+            lower_src = [c for c in kc.columns if c.startswith("KCL")][0]
+            upper_key = "KC_UPPER" + sfx
+            mid_key   = "KC_MID"   + sfx
+            lower_key = "KC_LOWER" + sfx
+            self.df[upper_key] = kc[upper_src]
+            self.df[mid_key]   = kc[mid_src]
+            self.df[lower_key] = kc[lower_src]
+            self._indicator_meta.extend([
+                {
+                    "key": upper_key, "type": "line", "pane": 0,
+                    "color": "#2dd4bfb3", "label": f"{tag} Upper",
+                    "lineStyle": "dotted", "lineWidth": 1, "lastValueVisible": False,
+                    "fillTo": lower_key, "fillColor": "rgba(45, 212, 191, 0.07)",
+                    "group": group_id, "groupLabel": tag, "shortLabel": "U",
+                },
+                {
+                    "key": mid_key, "type": "line", "pane": 0,
+                    "color": "#5eead4", "label": f"{tag} Mid",
+                    "lineStyle": "dotted", "lineWidth": 1.5, "lastValueVisible": True,
+                    "group": group_id, "groupLabel": tag, "shortLabel": "M",
+                },
+                {
+                    "key": lower_key, "type": "line", "pane": 0,
+                    "color": "#2dd4bfb3", "label": f"{tag} Lower",
+                    "lineStyle": "dotted", "lineWidth": 1, "lastValueVisible": False,
+                    "group": group_id, "groupLabel": tag, "shortLabel": "L",
+                },
+            ])
         return self
 
     def add_mfi(self, length: int = 14) -> "IndicatorEngine":
         col = f"MFI_{length}"
         col += self._suffix(col)
-        self.df[col] = ta.mfi(self.df["high"], self.df["low"], self.df["close"],
-                              self.df["volume"].astype(float), length=length)
+        self.df[col] = money_flow_index(
+            self.df["high"], self.df["low"], self.df["close"],
+            self.df["volume"], length=length,
+        )
         # Shares the RSI pane: same 0–100 scale.
         self._indicator_meta.append({"key": col, "type": "line", "pane": 1,
                                      "color": "#f472b6", "label": f"MFI {length}",
@@ -167,9 +242,9 @@ class IndicatorEngine:
     def add_obv(self, signal: int = 21) -> "IndicatorEngine":
         sfx = self._suffix("OBV")
         # ta.obv keeps volume's dtype; integer volume would give an integer OBV.
-        obv = ta.obv(self.df["close"], self.df["volume"].astype(float))
+        obv = safe_series(ta.obv(self.df["close"], self.df["volume"].astype(float)), self.df.index)
         self.df["OBV" + sfx]     = obv
-        self.df["OBV_EMA" + sfx] = ta.ema(obv, length=signal)
+        self.df["OBV_EMA" + sfx] = safe_series(ta.ema(obv, length=signal), self.df.index)
         self._indicator_meta.append({"key": "OBV" + sfx,     "type": "line", "pane": 10,
                                      "color": "#38bdf8", "label": "OBV"})
         self._indicator_meta.append({"key": "OBV_EMA" + sfx, "type": "line", "pane": 10,
@@ -179,8 +254,11 @@ class IndicatorEngine:
     def add_cmf(self, length: int = 20) -> "IndicatorEngine":
         col = f"CMF_{length}"
         col += self._suffix(col)
-        self.df[col] = ta.cmf(self.df["high"], self.df["low"], self.df["close"],
-                              self.df["volume"].astype(float), length=length)
+        self.df[col] = safe_series(
+            ta.cmf(self.df["high"], self.df["low"], self.df["close"],
+                   self.df["volume"].astype(float), length=length),
+            self.df.index,
+        )
         self._indicator_meta.append({"key": col, "type": "histogram", "pane": 11,
                                      "color": "#34d399", "colorMode": "sign", "label": f"CMF {length}",
                                      "levels": [{"value": 0, "color": "#8b949e"}]})
@@ -189,7 +267,7 @@ class IndicatorEngine:
     def add_volume_profile(self) -> "IndicatorEngine":
         """Volume histogram + 20-bar volume MA in their own sub-pane."""
         col = "VOL_MA" + self._suffix("VOL_MA")
-        self.df[col] = ta.sma(self.df["volume"], length=20)
+        self.df[col] = safe_series(ta.sma(self.df["volume"], length=20), self.df.index)
         self._indicator_meta.append({"key": "volume", "type": "histogram", "pane": 5,
                                      "color": "#374151", "colorMode": "candle", "label": "Volume"})
         self._indicator_meta.append({"key": col,      "type": "line",      "pane": 5,
@@ -204,9 +282,29 @@ class IndicatorEngine:
         result = vwap_band(self.df, std_mult=std_mult, period=period, anchor=anchor)
         self._concat(result, sfx)
         label = {"session": "VWAP", "utc": "VWAP (UTC)"}.get(anchor, f"VWAP ({period})")
-        self._indicator_meta.append({"key": "VWAP"       + sfx, "type": "line", "pane": 0, "color": "#f0883e", "label": label})
-        self._indicator_meta.append({"key": "VWAP_UPPER" + sfx, "type": "line", "pane": 0, "color": "#f0883e44", "label": "VWAP Upper", "lineStyle": "dashed"})
-        self._indicator_meta.append({"key": "VWAP_LOWER" + sfx, "type": "line", "pane": 0, "color": "#f0883e44", "label": "VWAP Lower", "lineStyle": "dashed"})
+        group_id = "VWAP" + sfx
+        # Keep VWAP{sfx} first with its exact anchor label (tests assert meta[0]["label"]).
+        self._indicator_meta.extend([
+            {
+                "key": "VWAP" + sfx, "type": "line", "pane": 0,
+                "color": "#f0883e", "label": label,
+                "lineWidth": 1.5, "lastValueVisible": True,
+                "group": group_id, "groupLabel": label, "shortLabel": "M",
+            },
+            {
+                "key": "VWAP_UPPER" + sfx, "type": "line", "pane": 0,
+                "color": "#f0883e99", "label": "VWAP Upper",
+                "lineStyle": "dashed", "lineWidth": 1, "lastValueVisible": False,
+                "fillTo": "VWAP_LOWER" + sfx, "fillColor": "rgba(240, 136, 62, 0.06)",
+                "group": group_id, "groupLabel": label, "shortLabel": "U",
+            },
+            {
+                "key": "VWAP_LOWER" + sfx, "type": "line", "pane": 0,
+                "color": "#f0883e99", "label": "VWAP Lower",
+                "lineStyle": "dashed", "lineWidth": 1, "lastValueVisible": False,
+                "group": group_id, "groupLabel": label, "shortLabel": "L",
+            },
+        ])
         return self
 
     def add_momentum_oscillator(self, period: int = 14, smooth: int = 3) -> "IndicatorEngine":
@@ -219,9 +317,60 @@ class IndicatorEngine:
                                      "color": "#6ee7b7", "colorMode": "momentum4", "label": "Hist"})
         return self
 
-    def add_squeeze_momentum(self) -> "IndicatorEngine":
+    def add_bb_percent_b(self, length: int = 20, std: float = 2.0) -> "IndicatorEngine":
+        bb = ta.bbands(self.df["close"], length=length, lower_std=std, upper_std=std, ddof=0)
+        sfx = self._suffix("BBP")
+        key = "BBP" + sfx
+        tag = f"BB %B({length},{std:g})"
+        if bb is not None:
+            upper_col = [c for c in bb.columns if "BBU" in c][0]
+            lower_col = [c for c in bb.columns if "BBL" in c][0]
+            bbp_col   = [c for c in bb.columns if "BBP" in c][0]
+            width = bb[upper_col] - bb[lower_col]
+            # Mask flat zero-width bands so pandas-ta's 1.0 artifact becomes NaN.
+            self.df[key] = bb[bbp_col].where(width > 1e-12)
+        else:
+            self.df[key] = pd.Series(np.nan, index=self.df.index, dtype=float)
+        self._indicator_meta.append({
+            "key": key, "type": "line", "pane": 14,
+            "color": "#60a5fa", "label": tag,
+            "levels": [{"value": 1.0, "color": "#ef4444"},
+                       {"value": 0.5, "color": "#484f58"},
+                       {"value": 0.0, "color": "#22c55e"}],
+        })
+        return self
+
+    def add_bb_bandwidth(self, length: int = 20, std: float = 2.0, sqz_window: int = 50) -> "IndicatorEngine":
+        bb = ta.bbands(self.df["close"], length=length, lower_std=std, upper_std=std, ddof=0)
+        sfx = self._suffix("BBW")
+        bw_key = "BBW" + sfx
+        sqz_key = "BBW_SQZ" + sfx
+        tag = f"BBW({length},{std:g})"
+        if bb is not None:
+            upper_col = [c for c in bb.columns if "BBU" in c][0]
+            mid_col   = [c for c in bb.columns if "BBM" in c][0]
+            lower_col = [c for c in bb.columns if "BBL" in c][0]
+            raw_w = bb[upper_col] - bb[lower_col]
+            width = raw_w.where(raw_w > 1e-12, 0.0)
+            bw = (width / bb[mid_col].replace(0.0, np.nan) * 100.0).where(bb[upper_col].notna())
+            sqz_line = bw.rolling(sqz_window, min_periods=sqz_window).quantile(0.20)
+        else:
+            bw = pd.Series(np.nan, index=self.df.index, dtype=float)
+            sqz_line = pd.Series(np.nan, index=self.df.index, dtype=float)
+        self.df[bw_key] = bw
+        self.df[sqz_key] = sqz_line
+        self._indicator_meta.extend([
+            {"key": bw_key,  "type": "line", "pane": 15, "color": "#38bdf8", "label": tag},
+            {"key": sqz_key, "type": "line", "pane": 15, "color": "#f59e0b",
+             "label": f"Sqz P20 ({sqz_window})", "lineStyle": "dashed"},
+        ])
+        return self
+
+    def add_squeeze_momentum(self, bb_period: int = 20, kc_period: int = 20,
+                             bb_mult: float = 2.0, kc_mult: float = 1.5) -> "IndicatorEngine":
         sfx = self._suffix("SQZ_VAL")
-        result = squeeze_momentum(self.df)
+        result = squeeze_momentum(self.df, bb_period=bb_period, kc_period=kc_period,
+                                  bb_mult=bb_mult, kc_mult=kc_mult)
         self._concat(result, sfx)
         self._indicator_meta.append({"key": "SQZ_VAL" + sfx, "type": "histogram", "pane": 7,
                                      "color": "#818cf8", "colorMode": "momentum4", "label": "Squeeze"})
@@ -268,11 +417,12 @@ class IndicatorEngine:
                                      "color": "#38bdf8", "label": f"Cum Delta {cum_period}"})
         return self
 
-    def add_combo_signals(self, combo: str, anchor: str = "session") -> "IndicatorEngine":
+    def add_combo_signals(self, combo: str, anchor: str = "session",
+                          params: dict | None = None) -> "IndicatorEngine":
         """BUY/SELL confluence markers for one combo preset (scatter, pane 0)."""
         name = combo.upper()
         sfx = self._suffix(f"SIG_{name}_BUY")
-        self._concat(combo_signals(self.df, combo, anchor=anchor), sfx)
+        self._concat(combo_signals(self.df, combo, anchor=anchor, params=params), sfx)
         self._indicator_meta.append({"key": f"SIG_{name}_BUY{sfx}",  "type": "scatter", "pane": 0,
                                      "color": "#3fb950", "label": name})
         self._indicator_meta.append({"key": f"SIG_{name}_SELL{sfx}", "type": "scatter", "pane": 0,
@@ -282,11 +432,12 @@ class IndicatorEngine:
 
     # ── Scorecard / trimming ──────────────────────────────────────────────────
 
-    def signal_stats(self, horizon: int = 10, last: int | None = None) -> dict:
+    def signal_stats(self, horizon: int = 10, last: int | None = None,
+                     cost_bps: float = 10.0) -> dict:
         """In-sample scorecard per combo on the chart (see signal_stats.py).
         Call before tail(): the forward bars and the ATR warm-up are needed."""
         return {label: score_markers(self.df, self.df[buy].notna(), self.df[sell].notna(),
-                                     horizon=horizon, last=last)
+                                     horizon=horizon, last=last, cost_bps=cost_bps)
                 for label, buy, sell in self._signal_cols}
 
     def tail(self, n: int) -> "IndicatorEngine":

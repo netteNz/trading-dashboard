@@ -1,17 +1,5 @@
 import { useEffect, useState } from "react";
-
-// US equities regular session, 09:30–16:00 America/New_York, Mon–Fri.
-// Exchange holidays aren't modelled: on those days the badge shows CONNECTING.
-function isRegularSession(now = new Date()) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23",
-    }).formatToParts(now).map(p => [p.type, p.value]),
-  );
-  if (parts.weekday === "Sat" || parts.weekday === "Sun") return false;
-  const minutes = Number(parts.hour) * 60 + Number(parts.minute);
-  return minutes >= 9 * 60 + 30 && minutes < 16 * 60;
-}
+import { isRegularSession } from "../lib/marketHours";
 
 // Re-evaluated every minute so the badge flips at the open/close on its own.
 function useMarketOpen() {
@@ -43,7 +31,7 @@ export default function StreamBadge({ status, market = "stocks" }) {
     return (
       <span
         className="flex items-center gap-1 text-[10px] font-mono text-[#8b949e]"
-        title="Alpaca stream connected — no bars until the 09:30 ET open"
+        title="Alpaca stream connected — market closed"
       >
         <span className="w-1.5 h-1.5 rounded-full border border-[#8b949e] inline-block" />
         MARKET CLOSED

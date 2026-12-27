@@ -118,6 +118,8 @@ class DataSource:
         self._cache: dict[tuple, tuple[float, pd.DataFrame]] = {}
         self._quote_cache: dict[str, tuple[float, dict]] = {}
         self._cache_lock = threading.Lock()
+        # Coalesce concurrent cache misses for the same key into one upstream fetch.
+        self._inflight: dict[tuple, tuple[threading.Event, list]] = {}
 
     def _get_alpaca(self):
         if self._alpaca is None:
@@ -142,29 +144,53 @@ class DataSource:
         return self._alpaca_crypto
 
     def get_bars(self, symbol: str, timeframe: str = "1Day", limit: int = 500) -> pd.DataFrame:
-        """OHLCV bars, served from a short-lived in-memory cache when possible."""
+        """OHLCV bars, served from a short-lived in-memory cache with single-flight coalescing."""
         symbol = symbol.upper()
         key = (symbol, timeframe, limit)
         now = time.monotonic()
+        waiter = None
+        flight = None
         with self._cache_lock:
             hit = self._cache.get(key)
             if hit and hit[0] > now:
                 record_cache("bars", hit=True, size=len(self._cache))
                 return hit[1].copy()
+            waiter = self._inflight.get(key)
+            if waiter is None:
+                flight = (threading.Event(), [None, None])  # (done_event, [df, error])
+                self._inflight[key] = flight
+
+        if waiter is not None:
+            waiter[0].wait()
+            if waiter[1][1] is not None:
+                raise waiter[1][1]
+            with self._cache_lock:
+                size = len(self._cache)
+            record_cache("bars", hit=True, size=size)
+            return waiter[1][0].copy()
+
         record_cache("bars", hit=False)
-
-        df = self._fetch_bars(symbol, timeframe, limit)     # errors are not cached
-
-        with self._cache_lock:
-            if len(self._cache) >= CACHE_MAX:
-                for k in [k for k, (exp, _) in self._cache.items() if exp <= now]:
-                    del self._cache[k]
+        try:
+            df = self._fetch_bars(symbol, timeframe, limit)  # errors are not cached
+            flight[1][0] = df
+            done_at = time.monotonic()
+            with self._cache_lock:
                 if len(self._cache) >= CACHE_MAX:
-                    del self._cache[min(self._cache, key=lambda k: self._cache[k][0])]
-            ttl = CACHE_TTL_SECS.get(timeframe, CACHE_TTL_DEFAULT)
-            self._cache[key] = (now + ttl, df)
-            set_cache_entries("bars", len(self._cache))
-        return df.copy()
+                    for k in [k for k, (exp, _) in self._cache.items() if exp <= done_at]:
+                        del self._cache[k]
+                    if len(self._cache) >= CACHE_MAX:
+                        del self._cache[min(self._cache, key=lambda k: self._cache[k][0])]
+                ttl = CACHE_TTL_SECS.get(timeframe, CACHE_TTL_DEFAULT)
+                self._cache[key] = (done_at + ttl, df)
+                set_cache_entries("bars", len(self._cache))
+            return df.copy()
+        except Exception as e:
+            flight[1][1] = e
+            raise
+        finally:
+            with self._cache_lock:
+                self._inflight.pop(key, None)
+            flight[0].set()
 
     def _timed_fetch(self, provider: str, fn, *args):
         t0 = time.monotonic()

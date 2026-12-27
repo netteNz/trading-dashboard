@@ -210,3 +210,88 @@ def test_quotes_skips_invalid_and_failed_symbols(client, monkeypatch):
     assert res.status_code == 200
     quotes = res.get_json()["quotes"]
     assert list(quotes) == ["SPY"]
+
+
+# ── Phase 2: gzip compression & RL signals TTL+mtime cache ───────────────────
+
+def test_gzip_compresses_large_json_and_skips_small_or_auth(client):
+    import gzip
+
+    res = client.get("/api/chart/SPY?limit=100&preset=full", headers={"Accept-Encoding": "gzip"})
+    assert res.status_code == 200
+    assert res.headers.get("Content-Encoding") == "gzip"
+    assert "Accept-Encoding" in res.headers.get("Vary", "")
+    raw = gzip.decompress(res.data)
+    assert len(res.data) < len(raw)
+    assert "candles" in json.loads(raw)
+
+    small = client.get("/api/health", headers={"Accept-Encoding": "gzip"})
+    assert small.status_code == 200
+    assert "Content-Encoding" not in small.headers
+
+    auth_res = client.get("/auth/me", headers={"Accept-Encoding": "gzip"})
+    assert "Content-Encoding" not in auth_res.headers
+
+
+def test_rl_signals_cache_hits_and_invalidates_on_mtime_change(client, monkeypatch, tmp_path):
+    import os
+
+    app_module._rl_cache.clear()
+    monkeypatch.setenv("RL_SIGNALS_DIR", str(tmp_path))
+    sig_file = tmp_path / "spy_signals.json"
+    sig_file.write_text(json.dumps({"version": 1, "signals": []}))
+
+    loads = 0
+    real_load = app_module._json.load
+
+    def counted_load(fh):
+        nonlocal loads
+        loads += 1
+        return real_load(fh)
+
+    monkeypatch.setattr(app_module._json, "load", counted_load)
+
+    r1 = client.get("/api/signals/SPY")
+    r2 = client.get("/api/signals/SPY")
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert r1.get_json()["version"] == 1 and r2.get_json()["version"] == 1
+    assert loads == 1
+
+    # Bump content and mtime -> cache invalidates immediately without waiting for TTL.
+    sig_file.write_text(json.dumps({"version": 2, "signals": []}))
+    st = os.stat(sig_file)
+    os.utime(sig_file, (st.st_atime, st.st_mtime + 5))
+
+    r3 = client.get("/api/signals/SPY")
+    assert r3.status_code == 200
+    assert r3.get_json()["version"] == 2
+    assert loads == 2
+
+
+# ── Phase 3: combo & squeeze parameter pass-through ──────────────────────────
+
+def test_combo_signals_and_sqz_inherit_edited_indicator_params():
+    from indicators.custom.combo_signals import combo_signals
+    from indicators.custom.momentum import squeeze_momentum
+
+    df = make_bars(pd.date_range("2023-01-02", periods=300, freq="B", tz="UTC"), seed=3)
+
+    eng, warns = app_module._build_engine(
+        df,
+        [{"fn": "bbands", "kwargs": {"length": 15, "std": 1.0}},
+         {"fn": "kc", "kwargs": {"length": 18, "scalar": 1.2}},
+         {"fn": "sqz", "kwargs": {}},
+         {"fn": "sig", "kwargs": {"combo": "bbrsi"}}],
+        "1Day",
+    )
+    assert warns == []
+
+    expected_sqz = squeeze_momentum(df, bb_period=15, bb_mult=1.0, kc_period=18, kc_mult=1.2)
+    pd.testing.assert_series_equal(eng.df["SQZ_VAL"], expected_sqz["SQZ_VAL"], check_names=False)
+
+    expected_sig = combo_signals(
+        df, "bbrsi", anchor="rolling",
+        params={"bb_length": 15, "bb_std": 1.0, "kc_length": 18, "kc_scalar": 1.2},
+    )
+    pd.testing.assert_series_equal(eng.df["SIG_BBRSI_BUY"], expected_sig["SIG_BBRSI_BUY"], check_names=False)
+    pd.testing.assert_series_equal(eng.df["SIG_BBRSI_SELL"], expected_sig["SIG_BBRSI_SELL"], check_names=False)

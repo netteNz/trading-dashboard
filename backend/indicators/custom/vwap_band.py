@@ -31,7 +31,8 @@ def vwap_band(df: pd.DataFrame, std_mult: float = 2.0, period: int = 20,
     # Shift tp by a causal origin `c` so sum(v * d^2) avoids float64 cancellation
     # on high-priced assets (e.g. BTC-USD ~100k) while staying prefix-invariant.
     if anchor == "rolling":
-        c = float(tp.iloc[0]) if len(tp) else 0.0
+        valid_tp = tp.dropna()
+        c = float(valid_tp.iloc[0]) if len(valid_tp) else 0.0
         d = tp - c
         vol_sum = vol.rolling(window=period, min_periods=1).sum().replace(0.0, np.nan)
         mean_d = (d * vol).rolling(window=period, min_periods=1).sum() / vol_sum

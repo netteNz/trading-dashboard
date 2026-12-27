@@ -18,11 +18,21 @@ const SCALE_MODES = [
   { value: "pct",    label: "%" },
 ];
 
+const CHART_TYPES = [
+  { value: "candles", label: "Candles" },
+  { value: "hollow",  label: "Hollow" },
+  { value: "heikin",  label: "Heikin-Ashi" },
+  { value: "line",    label: "Line" },
+];
+
 export default function Toolbar({
   symbol, market, timeframe, presets, activePreset, lastTick, streamStatus,
   onTimeframeChange, onPresetChange, rl, showSignals, onToggleSignals,
   prevClose, latestCandle, quote, priceScaleMode = "normal",
   onPriceScaleChange, onResetZoom,
+  chartType = "candles", onChartTypeChange,
+  drawLevelMode = false, onToggleDrawLevel,
+  priceLevels = [], onRemoveLevel, onClearLevels,
 }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -106,7 +116,56 @@ export default function Toolbar({
         >
           Reset
         </button>
+        {onChartTypeChange && (
+          <select
+            value={chartType}
+            onChange={e => onChartTypeChange(e.target.value)}
+            title="Chart type"
+            className="ml-1.5 text-[11px] font-mono rounded px-1 py-0.5 outline-none border bg-surface-1 text-surface-4 border-surface-3 hover:text-white transition-colors"
+          >
+            {CHART_TYPES.map(t => (
+              <option key={t.value} value={t.value}>{t.label}</option>
+            ))}
+          </select>
+        )}
+        {onToggleDrawLevel && (
+          <button
+            onClick={onToggleDrawLevel}
+            title="Click chart to place horizontal S/R level (H), or Shift+Click anytime"
+            className={`ml-1 px-1.5 py-0.5 text-[11px] font-mono rounded border transition-colors ${
+              drawLevelMode
+                ? "bg-accent-yellow/15 border-accent-yellow text-accent-yellow font-bold"
+                : "border-transparent text-surface-4 hover:text-accent-yellow hover:bg-surface-2"
+            }`}
+          >
+            S/R
+          </button>
+        )}
       </div>
+
+      {priceLevels.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1">
+          {priceLevels.map(lvl => (
+            <button
+              key={lvl}
+              onClick={() => onRemoveLevel?.(lvl)}
+              title={`Remove S/R level ${lvl}`}
+              className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:border-accent-red hover:text-accent-red transition-colors"
+            >
+              {lvl} ✕
+            </button>
+          ))}
+          {onClearLevels && (
+            <button
+              onClick={onClearLevels}
+              title="Clear all S/R levels"
+              className="px-1 py-0.5 text-[10px] font-mono text-surface-4 hover:text-accent-red"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="h-4 w-px bg-surface-3" />
 

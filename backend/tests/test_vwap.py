@@ -100,3 +100,13 @@ def test_vwap_zero_volume_bars_produce_nan_not_inf():
         out = vwap_band(df, anchor=anchor)
         assert out.isna().all().all(), anchor
         assert not np.isinf(out.to_numpy(dtype=float)).any(), anchor
+
+
+def test_rolling_vwap_ignores_leading_nan(daily_bars):
+    df = daily_bars.copy()
+    df.iloc[0, df.columns.get_loc("close")] = np.nan
+    out = vwap_band(df, anchor="rolling", period=20)
+    assert np.isnan(out["VWAP"].iloc[0])
+    assert np.isfinite(out["VWAP"].iloc[1:]).all()
+    assert np.isfinite(out["VWAP_UPPER"].iloc[1:]).all()
+    assert np.isfinite(out["VWAP_LOWER"].iloc[1:]).all()

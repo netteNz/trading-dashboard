@@ -6,23 +6,17 @@ Full file touch-points for each combo type. Read this when you're ready to code.
 
 ## Type A — New Preset Only
 
-**Touch points: 2 files**
+**Touch points: 1 file** (`backend/app.py`; optional rule in `backend/indicators/custom/combo_signals.py` if adding BUY/SELL markers). The frontend loads all presets dynamically from `GET /api/presets` — no `IndicatorPanel.jsx` edit is needed.
 
 ### 1. `backend/app.py`
 
-Add to `INDICATOR_PRESETS`:
+Add to `INDICATOR_PRESETS` and `PRESET_INFO`:
 ```python
-INDICATOR_PRESETS["<key>"] = [
-    {"fn": "<fn1>", "kwargs": {...}},
-    {"fn": "<fn2>", "kwargs": {...}},
-]
-```
-
-### 2. `frontend/src/components/IndicatorPanel.jsx`
-
-Add to `AVAILABLE` list (or `PRESETS` section if one exists):
-```js
-{ fn: "<key>", label: "<Display Name>", params: [] }
+INDICATOR_PRESETS["<key>"] = _combo("<key>", _i("<fn1>"), _i("<fn2>"))
+PRESET_INFO["<key>"] = {
+    "kind": "combo", "markets": _BOTH, "label": "<Display Name>",
+    "tf": "1H, 1D", "desc": "<short rule description>",
+}
 ```
 
 ---
@@ -59,22 +53,23 @@ from indicators.custom.<name> import <name>
 Add method to `IndicatorEngine`:
 ```python
 def add_<name>(self, period: int = 14) -> "IndicatorEngine":
+    sfx = self._suffix("<COL_A>")
     result = <name>(self.df, period=period)
-    self.df = pd.concat([self.df, result], axis=1)
+    self._concat(result, sfx)
     self._indicator_meta.append({
-        "key":   "<COL_A>",
-        "type":  "line",        # line | histogram | area
-        "pane":  2,             # 0=price, 1=vol, 2+=sub
+        "key":   "<COL_A>" + sfx,
+        "type":  "line",        # "line" | "histogram" | "scatter" | "squeezeDots"
+        "pane":  14,            # 0=price; next free sub-pane (14+)
         "color": "#58a6ff",
         "label": "<Display>",
+        # optional: "lineStyle", "levels", "colorMap", "colorMode", "valueMap"
     })
-    # add second meta entry if indicator has multiple series
     return self
 ```
 
 ### 3. `backend/app.py`
 
-In `_build_engine()`:
+In the `INDICATORS` registry (`_build_engine()` dispatches from it):
 ```python
 "<key>": ("add_<name>", {"<kwarg>": (int, 1, 500)}),   # INDICATORS registry in app.py
 ```
@@ -86,30 +81,13 @@ INDICATOR_PRESETS["<preset>"].append({"fn": "<key>", "kwargs": {}})
 
 ### 4. `frontend/src/components/IndicatorPanel.jsx`
 
-In `AVAILABLE`:
-```js
-{
-  fn: "<key>",
-  label: "<Display Name>",
-  params: [
-    { key: "period", label: "Period", type: "number", default: 14, min: 2, max: 200 }
-  ]
-}
-```
+Add `{ fn: "<key>", label: "<Display Name>" }` to `BASE_INDICATORS`, place `"<key>"` in `GROUPS`, and optionally add human labels/defaults in `PARAM_META` / `FN_DEFAULTS`. Parameter `min`/`max`/`type` hydrate automatically from `GET /api/indicators`.
 
-### 5. Smoke test (run from `backend/`)
+### 5. Verify (run from repo root)
 ```bash
-python -c "
-import yfinance as yf
-import pandas as pd
-df = yf.Ticker('SPY').history(period='1y', interval='1d')
-df.columns = [c.lower() for c in df.columns]
-from indicators.custom.<name> import <name>
-out = <name>(df)
-print(out.tail())
-print('NaN count:', out.isna().sum())
-"
+backend/venv/Scripts/python.exe -m pytest backend/tests -p no:cacheprovider
 ```
+Ensure tests cover output columns, `_2` suffix collision safety, edge cases (e.g. zero-range bars), and non-look-ahead (`test_combo_signals_never_look_ahead`).
 
 ---
 
@@ -136,9 +114,10 @@ Wire into engine:
 from indicators.systems.<name>.compute import compute as <name>_compute
 
 def add_<name>(self, **kwargs) -> "IndicatorEngine":
+    sfx = self._suffix("<FIRST_COL>")
     result = <name>_compute(self.df, **kwargs)
-    self.df = pd.concat([self.df, result], axis=1)
-    # append meta entries ...
+    self._concat(result, sfx)
+    # append meta entries using "<COL>" + sfx ...
     return self
 ```
 
@@ -177,18 +156,24 @@ def add_<name>(self, **kwargs) -> "IndicatorEngine":
 
 ## Quick Combo → Preset Mapping
 
-| Combo key | Type | New Python? | Est. time |
-|-----------|------|-------------|-----------|
-| `ttp`     | A    | No          | 5 min     |
-| `tsf`     | B    | ADX only    | 20 min    |
-| `ksqz`    | B    | Keltner     | 20 min    |
-| `bbrsi`   | A    | No          | 5 min     |
-| `vrb`     | A    | No          | 5 min     |
-| `osc`     | B    | MFI only    | 15 min    |
-| `mburst`  | A    | No          | 5 min     |
-| `vcs`     | A    | No          | 5 min     |
-| `tmt`     | A    | No          | 5 min     |
-| `wvs`     | B    | OBV + CMF   | 30 min    |
-| `mrd`     | B    | Full custom | 45 min    |
-| `divs`    | B    | Full custom | 45 min    |
-| `admo`    | B    | Full custom | 30 min    |
+| Combo key | Status | Markets | Notes |
+|-----------|--------|---------|-------|
+| `ttp` | Implemented | stocks, crypto | EMA 9/21/55 + RSI + `sig` |
+| `tsf` | Implemented | stocks, crypto | EMA 20/50 + ADX + MACD + `sig` |
+| `ksqz` | Implemented | stocks, crypto | BB + KC + `sqz` (`squeezeDots` + `momentum4`) + `sig` |
+| `bbrsi` | Implemented | stocks | BB + RSI + Vol + `sig` |
+| `vrb` | Implemented | stocks, crypto | VWAP + Stoch + ATR + `sig` |
+| `osc` | Implemented | stocks | RSI + MFI + BB + `sig` |
+| `mburst` | Implemented | stocks | EMA 9/21 + `sqz` + Vol + `sig` |
+| `vcs` | Implemented | stocks, crypto | RSI 7 + VWAP + ATR (symmetric calm filter) + `sig` |
+| `tmt` | Implemented | stocks | SMA 50/100/200 + MACD + RSI + `sig` |
+| `wvs` | Implemented | stocks | OBV + CMF + `sqz` + `sig` |
+| `regime` | Implemented | stocks, crypto | `mrd` + ADX + ATR (no `sig`) |
+| `rdiv` | Implemented | stocks, crypto | RSI 14 + ATR + tie-safe confirmed `sig` |
+| `divs` | Implemented | stocks, crypto | RSI + MACD + OBV + ATR + 2-of-3 `sig` |
+| `bmsb` | Implemented | crypto | SMA 20 + EMA 21 + ATR + `sig` |
+| `cpb` | Implemented | crypto | EMA 21/55 + RSI + ATR + `sig` |
+| `uvb` | Implemented | crypto | UTC VWAP + ADX + ATR + `sig` |
+| `admo` | Greenfield | — | Adaptive RSI (`arsi`, Type B) |
+| `orb` | Greenfield | — | Session-aware ORB (Type C) |
+| `ichi` | Greenfield | — | Ichimoku Full Cloud (Type B) |

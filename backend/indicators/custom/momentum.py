@@ -1,5 +1,6 @@
 import pandas as pd
 import numpy as np
+import pandas_ta as ta
 
 
 def momentum_oscillator(df: pd.DataFrame, period: int = 14, smooth: int = 3) -> pd.DataFrame:
@@ -15,8 +16,11 @@ def momentum_oscillator(df: pd.DataFrame, period: int = 14, smooth: int = 3) -> 
     gain  = delta.clip(lower=0).ewm(span=period, adjust=False).mean()
     loss  = (-delta.clip(upper=0)).ewm(span=period, adjust=False).mean()
 
-    rs  = gain / loss.replace(0, np.nan)
-    osc = 100 - (100 / (1 + rs))
+    total = gain + loss
+    # Equivalent to 100 - 100/(1 + gain/loss), but handles loss==0 -> 100 and
+    # flat gain==loss==0 -> 50 without NaN/inf. Preserves NaN on bar 0.
+    osc = (100.0 * gain / total.replace(0.0, np.nan)).where(total != 0.0, 50.0)
+    osc = osc.where(gain.notna())
 
     signal = osc.ewm(span=smooth, adjust=False).mean()
 
@@ -40,49 +44,37 @@ def squeeze_momentum(df: pd.DataFrame, bb_period: int = 20, kc_period: int = 20,
     high  = df["high"]
     low   = df["low"]
 
-    # Bollinger Bands
+    # Bollinger Bands (ddof=1 matches ta.bbands in pandas-ta 0.4.x)
     bb_mid   = close.rolling(bb_period).mean()
-    bb_std   = close.rolling(bb_period).std()
+    bb_std   = close.rolling(bb_period).std(ddof=1)
     bb_upper = bb_mid + bb_mult * bb_std
     bb_lower = bb_mid - bb_mult * bb_std
 
-    # Keltner Channels
-    tr = pd.concat([
-        high - low,
-        (high - close.shift()).abs(),
-        (low  - close.shift()).abs(),
-    ], axis=1).max(axis=1)
+    # Keltner Channels via ta.kc (matches engine.add_keltner / ksqz chart overlay)
+    kc_df = ta.kc(high, low, close, length=kc_period, scalar=kc_mult)
+    if kc_df is not None and len(kc_df.columns):
+        kc_upper = kc_df[[c for c in kc_df.columns if c.startswith("KCU")][0]]
+        kc_lower = kc_df[[c for c in kc_df.columns if c.startswith("KCL")][0]]
+    else:
+        kc_upper = pd.Series(np.nan, index=df.index)
+        kc_lower = pd.Series(np.nan, index=df.index)
 
-    kc_mid   = close.rolling(kc_period).mean()
-    atr      = tr.rolling(kc_period).mean()
-    kc_upper = kc_mid + kc_mult * atr
-    kc_lower = kc_mid - kc_mult * atr
+    # Squeeze condition (NaN during warm-up rather than false 0.0)
+    warm = bb_lower.notna() & kc_lower.notna()
+    sqz_on = ((bb_lower > kc_lower) & (bb_upper < kc_upper)).astype(float).where(warm)
 
-    # Squeeze condition
-    sqz_on  = (bb_lower > kc_lower) & (bb_upper < kc_upper)
-
-    # Momentum value (delta of midline regression)
+    # Momentum value (linear regression of delta from midline)
+    kc_mid       = close.rolling(kc_period).mean()
     highest_high = high.rolling(kc_period).max()
     lowest_low   = low.rolling(kc_period).min()
     mid          = (highest_high + lowest_low) / 2
     delta_val    = close - ((mid + kc_mid) / 2)
 
-    # Linear regression of delta over kc_period
-    def linreg_series(s, window):
-        vals = []
-        for i in range(len(s)):
-            if i < window - 1:
-                vals.append(np.nan)
-            else:
-                y = s.iloc[i - window + 1: i + 1].values
-                x = np.arange(window)
-                coef = np.polyfit(x, y, 1)
-                vals.append(coef[0] * (window - 1) + coef[1])
-        return pd.Series(vals, index=s.index)
-
-    mom_val = linreg_series(delta_val, kc_period)
+    mom_val = ta.linreg(delta_val, length=kc_period)
+    if mom_val is None:
+        mom_val = pd.Series(np.nan, index=df.index)
 
     result = pd.DataFrame(index=df.index)
     result["SQZ_VAL"] = mom_val
-    result["SQZ_ON"]  = sqz_on.astype(float)
+    result["SQZ_ON"]  = sqz_on
     return result

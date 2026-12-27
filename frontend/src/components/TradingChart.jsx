@@ -49,16 +49,32 @@ function lineStyleFromStr(s) {
   return LineStyle.Solid;
 }
 
+function toPriceScaleMode(mode) {
+  if (mode === "log") return PriceScaleMode.Logarithmic;
+  if (mode === "pct") return PriceScaleMode.Percentage;
+  return PriceScaleMode.Normal;
+}
+
 // One point per candle, using whitespace ({ time } only) where the indicator is
 // still warming up. Every series then has the same bar indices as the candles,
 // which keeps the stacked panes aligned when their logical ranges are synced.
-// An optional colorMap ({ "<value>": "#hex" }) colours each histogram bar by
-// its value (the market regime uses it).
-function seriesData(candles, key, colorMap) {
+// Supports static `colorMap` ({ "<value>": "#hex" }) and dynamic `colorMode`
+// ("momentum4" | "sign" | "candle").
+function seriesData(candles, key, colorMap, colorMode) {
+  let prev = null;
   return candles.map(d => {
     const v = d[key];
     if (v == null) return { time: d.time };
-    const color = colorMap?.[String(v)];
+    let color = colorMap?.[String(v)];
+    if (!color && colorMode === "momentum4") {
+      if (v >= 0) color = (prev != null && v < prev) ? "#15803d" : "#22c55e";
+      else        color = (prev != null && v > prev) ? "#991b1b" : "#ef4444";
+      prev = v;
+    } else if (!color && colorMode === "sign") {
+      color = v >= 0 ? "#22c55e99" : "#ef444499";
+    } else if (!color && colorMode === "candle") {
+      color = d.close >= d.open ? "#22c55e55" : "#ef444455";
+    }
     return color ? { time: d.time, value: v, color } : { time: d.time, value: v };
   });
 }
@@ -88,7 +104,10 @@ function saveLayout(layout) {
 const EYE_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
 const EYE_OFF_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`;
 
-export default function TradingChart({ data, lastTick, rlSignals = [], showSignals = true, timeframe, viewKey }) {
+export default function TradingChart({
+  data, lastTick, rlSignals = [], showSignals = true, timeframe, viewKey,
+  priceScaleMode = "normal", resetZoomNonce = 0,
+}) {
   const containerRef = useRef(null);
   const chartRef     = useRef(null);
   const seriesMap    = useRef({});
@@ -96,6 +115,9 @@ export default function TradingChart({ data, lastTick, rlSignals = [], showSigna
   const liveBarRef   = useRef(null); // the bar live ticks are merged into
   const viewRef      = useRef({ key: null, range: null });
   const layoutRef    = useRef(null);
+  const candleCountRef = useRef(0);
+  const scaleModeRef = useRef(priceScaleMode);
+  scaleModeRef.current = priceScaleMode;
   if (layoutRef.current === null) layoutRef.current = loadLayout();
 
   const buildChart = useCallback(() => {
@@ -105,16 +127,19 @@ export default function TradingChart({ data, lastTick, rlSignals = [], showSigna
     const candles = data.candles.filter(d => d.time && d.open != null);
 
     // ── Main chart ──────────────────────────────────────────────────────────
+    containerRef.current.style.position = "relative";
     const frame  = containerRef.current.parentNode;
     const totalH = () => (frame?.clientHeight || 500);
     const mainH  = Math.round(totalH() * MAIN_SHARE);   // provisional; applyLayout() sets the real one
 
     const chart = createChart(containerRef.current, {
       ...CHART_THEME,
+      rightPriceScale: { ...CHART_THEME.rightPriceScale, mode: toPriceScaleMode(scaleModeRef.current) },
       width:  containerRef.current.clientWidth,
       height: mainH,
     });
     chartRef.current = chart;
+    candleCountRef.current = candles.length;
 
     const candleSeries = chart.addCandlestickSeries({
       upColor:          "#22c55e",
@@ -298,23 +323,43 @@ export default function TradingChart({ data, lastTick, rlSignals = [], showSigna
       });
 
       panesRef.current[paneIdx] = { chart: subChart, el: wrap };
+      pane.indicators = paneIndicators;
       allCharts.push(subChart);
 
       for (const ind of paneIndicators) {
         // Volume reads as 46.3M instead of 46306400.00.
         const fmt = isVolumeKey(ind.key) ? { priceFormat: { type: "volume" } } : {};
-        const series = ind.type === "histogram"
-          ? subChart.addHistogramSeries({ color: ind.color, priceLineVisible: false, title: ind.label, ...fmt })
-          : subChart.addLineSeries({
-              color:            ind.color,
-              lineWidth:        1.5,
-              lineStyle:        lineStyleFromStr(ind.lineStyle),
-              lineType:         LineType.Curved,
-              priceLineVisible: false,
-              title:            ind.label,
-              ...fmt,
-            });
-        series.setData(seriesData(candles, ind.key, ind.type === "histogram" ? ind.colorMap : undefined));
+        let series;
+        if (ind.type === "squeezeDots") {
+          series = subChart.addLineSeries({
+            lineVisible:           false,
+            pointMarkersVisible:   true,
+            pointMarkersRadius:    2.5,
+            priceLineVisible:      false,
+            lastValueVisible:      false,
+            title:                 ind.label,
+            autoscaleInfoProvider: () => null,
+          });
+          series.setData(candles.map(d =>
+            d[ind.key] == null
+              ? { time: d.time }
+              : { time: d.time, value: 0, color: d[ind.key] ? "#ef4444" : "#22c55e" }
+          ));
+        } else if (ind.type === "histogram") {
+          series = subChart.addHistogramSeries({ color: ind.color, priceLineVisible: false, title: ind.label, ...fmt });
+          series.setData(seriesData(candles, ind.key, ind.colorMap, ind.colorMode));
+        } else {
+          series = subChart.addLineSeries({
+            color:            ind.color,
+            lineWidth:        1.5,
+            lineStyle:        lineStyleFromStr(ind.lineStyle),
+            lineType:         LineType.Curved,
+            priceLineVisible: false,
+            title:            ind.label,
+            ...fmt,
+          });
+          series.setData(seriesData(candles, ind.key, ind.colorMap, ind.colorMode));
+        }
         seriesMap.current[ind.key] = series;
 
         for (const level of ind.levels ?? []) {
@@ -330,6 +375,83 @@ export default function TradingChart({ data, lastTick, rlSignals = [], showSigna
     }
 
     applyLayout();
+
+    // ── Crosshair legend (OHLCV + pane-0 overlays + sub-pane values) ────────
+    // Updates DOM nodes directly so moving the cursor triggers zero React re-renders.
+    const fmtPrice = (v) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(Math.abs(v) >= 1000 ? 1 : 2));
+    const fmtVol = (v) => {
+      if (v == null || !Number.isFinite(v)) return "—";
+      if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+      if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+      if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+      return `${v}`;
+    };
+    const mainInds = indicators.filter(i => i.pane === 0 && i.type !== "scatter");
+    const candleByTime = new Map(candles.map(c => [c.time, c]));
+    const lastCandle = candles[candles.length - 1] ?? null;
+
+    const legendEl = document.createElement("div");
+    legendEl.style.cssText = "position:absolute;left:8px;top:6px;z-index:3;pointer-events:none;"
+      + "font:10px 'JetBrains Mono',monospace;background:rgba(13,17,23,0.78);padding:2px 6px;"
+      + "border-radius:3px;max-width:calc(100% - 96px);display:flex;flex-wrap:wrap;gap:8px;line-height:1.4";
+    containerRef.current.appendChild(legendEl);
+
+    const makeSpan = (text, color) => {
+      const s = document.createElement("span");
+      s.textContent = text;
+      if (color) s.style.color = color;
+      return s;
+    };
+
+    const renderLegend = (bar) => {
+      legendEl.textContent = "";
+      if (bar) {
+        legendEl.append(
+          makeSpan(`O ${fmtPrice(bar.open)}`, "#e6edf3"),
+          makeSpan(`H ${fmtPrice(bar.high)}`, "#22c55e"),
+          makeSpan(`L ${fmtPrice(bar.low)}`, "#ef4444"),
+          makeSpan(`C ${fmtPrice(bar.close)}`, "#e6edf3"),
+          makeSpan(`V ${fmtVol(bar.volume)}`, "#fbbf24"),
+        );
+        for (const ind of mainInds) {
+          const val = bar[ind.key];
+          if (val != null) legendEl.append(makeSpan(`${ind.label} ${fmtPrice(val)}`, ind.color));
+        }
+      }
+      for (const p of panes.slice(1)) {
+        const parts = [];
+        for (const ind of p.indicators ?? []) {
+          const val = bar?.[ind.key];
+          if (ind.type === "squeezeDots") {
+            parts.push(val == null ? ind.label : (val ? "SQZ ON" : "SQZ OFF"));
+            continue;
+          }
+          if (ind.valueMap && val != null) {
+            parts.push(`${ind.label} ${ind.valueMap[String(val)] ?? fmtPrice(val)}`);
+            continue;
+          }
+          const formatted = val == null ? null : (isVolumeKey(ind.key) ? fmtVol(val) : fmtPrice(val));
+          parts.push(formatted != null ? `${ind.label} ${formatted}` : ind.label);
+        }
+        p.label.textContent = [...new Set(parts)].join(" · ");
+      }
+    };
+
+    let lastShownTime = null;
+    renderLegend(lastCandle);
+    for (const source of allCharts) {
+      source.subscribeCrosshairMove(param => {
+        const t = param?.time;
+        if (t != null && candleByTime.has(t)) {
+          if (t === lastShownTime) return;
+          lastShownTime = t;
+          renderLegend(candleByTime.get(t));
+        } else if (lastShownTime !== null) {
+          lastShownTime = null;
+          renderLegend(lastCandle);
+        }
+      });
+    }
 
     // ── Keep every chart's visible range in sync ────────────────────────────
     let syncing = false;
@@ -369,6 +491,7 @@ export default function TradingChart({ data, lastTick, rlSignals = [], showSigna
 
     return () => {
       ro.disconnect();
+      legendEl.remove();
       for (const { chart: sub, el } of Object.values(panesRef.current)) {
         sub.remove();
         el.remove();
@@ -381,6 +504,28 @@ export default function TradingChart({ data, lastTick, rlSignals = [], showSigna
   }, [data, rlSignals, showSignals, timeframe, viewKey]);
 
   useEffect(() => buildChart(), [buildChart]);
+
+  // Switch Linear / Log / % scale without rebuilding the chart or losing zoom.
+  useEffect(() => {
+    chartRef.current?.priceScale("right").applyOptions({ mode: toPriceScaleMode(priceScaleMode) });
+  }, [priceScaleMode]);
+
+  // Reset zoom back to the most recent DEFAULT_VISIBLE_BARS bars.
+  useEffect(() => {
+    if (!resetZoomNonce || !chartRef.current) return;
+    const count = candleCountRef.current;
+    if (count > DEFAULT_VISIBLE_BARS) {
+      const range = {
+        from: count - DEFAULT_VISIBLE_BARS,
+        to:   count + CHART_THEME.timeScale.rightOffset,
+      };
+      chartRef.current.timeScale().setVisibleLogicalRange(range);
+      viewRef.current.range = range;
+    } else {
+      chartRef.current.timeScale().fitContent();
+      viewRef.current.range = null;
+    }
+  }, [resetZoomNonce]);
 
   // Live ticks are completed 1-minute bars. Fold them into the current bar of
   // whatever timeframe is shown (or start the next bar) instead of appending

@@ -75,13 +75,13 @@ export default function RLAgentMetrics({ metrics, isCollapsed, onToggleCollapse 
               Risk
             </div>
             <div className="flex justify-between items-center">
-              <span className="text-[10px] text-surface-5">Max Drawdown</span>
+              <span className="text-[10px] text-surface-4">Max Drawdown</span>
               <span className={`text-[11px] font-mono font-bold text-orange-400`}>
                 {maxDD.toFixed(2)}%
               </span>
             </div>
             <div className="flex justify-between items-center">
-              <span className="text-[10px] text-surface-5">Trade Count</span>
+              <span className="text-[10px] text-surface-4">Trade Count</span>
               <span className="text-[11px] font-mono font-bold text-surface-3">
                 {tradeCount}
               </span>
@@ -94,13 +94,13 @@ export default function RLAgentMetrics({ metrics, isCollapsed, onToggleCollapse 
               Leaderboard
             </div>
             <div className="flex justify-between items-center">
-              <span className="text-[10px] text-surface-5">Avg Sharpe</span>
+              <span className="text-[10px] text-surface-4">Avg Sharpe</span>
               <span className="text-[11px] font-mono font-bold text-accent-cyan">
                 {avgSharpe.toFixed(2)}
               </span>
             </div>
             <div className="flex justify-between items-center">
-              <span className="text-[10px] text-surface-5">Models</span>
+              <span className="text-[10px] text-surface-4">Models</span>
               <span className="text-[11px] font-mono font-bold text-accent-cyan">
                 {modelCount}
               </span>

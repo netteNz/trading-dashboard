@@ -1,19 +1,26 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, forwardRef, useImperativeHandle } from "react";
 import { apiFetch } from "../lib/api";
 
-const POPULAR = ["SPY", "QQQ", "AAPL", "TSLA", "NVDA", "AMZN", "MSFT", "META"];
-
-export default function SymbolSearch({ value, onChange }) {
+// `popular` is the active market's watchlist (from /api/markets or localStorage).
+const SymbolSearch = forwardRef(function SymbolSearch({ value, onChange, popular = [] }, ref) {
   const [query,     setQuery]     = useState(value || "");
   const [open,      setOpen]      = useState(false);
-  const [results,   setResults]   = useState(POPULAR.map(s => ({ symbol: s, name: "" })));
+  const [results,   setResults]   = useState(popular.map(s => ({ symbol: s, name: "" })));
   const [searching, setSearching] = useState(false);
-  const inputRef   = useRef(null);
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const inputRef    = useRef(null);
   const debounceRef = useRef(null);
+
+  useImperativeHandle(ref, () => ({
+    focus() {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    },
+  }));
 
   const search = async (q) => {
     if (!q) {
-      setResults(POPULAR.map(s => ({ symbol: s, name: "" })));
+      setResults(popular.map(s => ({ symbol: s, name: "" })));
       setSearching(false);
       return;
     }
@@ -21,15 +28,14 @@ export default function SymbolSearch({ value, onChange }) {
     try {
       const res  = await apiFetch(`/api/search?q=${encodeURIComponent(q)}`);
       const data = res.ok ? await res.json() : [];
-      // Merge API results with any POPULAR matches not already returned
       const apiSymbols = new Set(data.map(r => r.symbol));
-      const popularHits = POPULAR
+      const popularHits = popular
         .filter(s => s.includes(q.toUpperCase()) && !apiSymbols.has(s))
         .map(s => ({ symbol: s, name: "" }));
       setResults([...data, ...popularHits]);
     } catch {
       setResults(
-        POPULAR
+        popular
           .filter(s => s.includes(q.toUpperCase()))
           .map(s => ({ symbol: s, name: "" }))
       );
@@ -54,16 +60,42 @@ export default function SymbolSearch({ value, onChange }) {
   const select = (sym) => {
     setQuery(sym);
     setOpen(false);
+    setActiveIdx(-1);
     onChange(sym);
   };
 
+  const shown = results.slice(0, 10);
+
   const handleKeyDown = (e) => {
-    if (e.key === "Enter" && query.trim()) select(query.trim().toUpperCase());
-    if (e.key === "Escape") setOpen(false);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setOpen(true);
+      setActiveIdx(i => (shown.length ? (i + 1) % shown.length : -1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setOpen(true);
+      setActiveIdx(i => (shown.length ? (i <= 0 ? shown.length - 1 : i - 1) : -1));
+    } else if (e.key === "Enter") {
+      if (open && activeIdx >= 0 && shown[activeIdx]) {
+        select(shown[activeIdx].symbol);
+      } else if (query.trim()) {
+        select(query.trim().toUpperCase());
+      }
+    } else if (e.key === "Escape") {
+      setOpen(false);
+      setActiveIdx(-1);
+      inputRef.current?.blur();
+    }
   };
+
+  // Reset highlight whenever result list changes.
+  useEffect(() => { setActiveIdx(-1); }, [results]);
 
   // Keep input in sync when parent changes symbol externally
   useEffect(() => { setQuery(value || ""); }, [value]);
+
+  // Market switch / watchlist change: show updated list on next open.
+  useEffect(() => { setResults(popular.map(s => ({ symbol: s, name: "" }))); }, [popular]);
 
   return (
     <div className="relative">
@@ -76,7 +108,7 @@ export default function SymbolSearch({ value, onChange }) {
           onFocus={handleFocus}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
           onKeyDown={handleKeyDown}
-          placeholder="SYMBOL"
+          placeholder="SYMBOL (/)"
           className="bg-transparent text-accent-cyan text-sm font-mono outline-none w-28 placeholder:text-surface-4"
         />
         {searching && (
@@ -84,13 +116,16 @@ export default function SymbolSearch({ value, onChange }) {
         )}
       </div>
 
-      {open && results.length > 0 && (
+      {open && shown.length > 0 && (
         <div className="absolute top-full mt-1 left-0 z-50 bg-surface-1 border border-surface-3 rounded shadow-xl min-w-[180px]">
-          {results.slice(0, 10).map(r => (
+          {shown.map((r, idx) => (
             <button
               key={r.symbol}
               onMouseDown={() => select(r.symbol)}
-              className="w-full text-left px-3 py-1.5 flex items-center justify-between gap-3 hover:bg-surface-2 transition-colors"
+              onMouseEnter={() => setActiveIdx(idx)}
+              className={`w-full text-left px-3 py-1.5 flex items-center justify-between gap-3 transition-colors ${
+                idx === activeIdx ? "bg-surface-2 text-white" : "hover:bg-surface-2"
+              }`}
             >
               <span className="text-xs font-mono text-accent-cyan">{r.symbol}</span>
               {r.name && (
@@ -102,4 +137,6 @@ export default function SymbolSearch({ value, onChange }) {
       )}
     </div>
   );
-}
+});
+
+export default SymbolSearch;

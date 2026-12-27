@@ -48,6 +48,11 @@ def test_vwap_anchor_follows_timeframe():
     assert engine._indicator_meta[0]["label"] == "VWAP (20)"
     engine, _ = app_module._build_engine(df, [{"fn": "vwap", "kwargs": {}}], "5Min")
     assert engine._indicator_meta[0]["label"] == "VWAP"
+    # 24/7 crypto has no US session: intraday VWAP anchors at the UTC day.
+    engine, _ = app_module._build_engine(df, [{"fn": "vwap", "kwargs": {}}], "5Min", "BTC-USD")
+    assert engine._indicator_meta[0]["label"] == "VWAP (UTC)"
+    engine, _ = app_module._build_engine(df, [{"fn": "vwap", "kwargs": {}}], "1Day", "BTC-USD")
+    assert engine._indicator_meta[0]["label"] == "VWAP (20)"
 
 
 def test_indicators_endpoint_lists_params(client):
@@ -66,6 +71,7 @@ def test_presets_endpoint_shape(client):
     assert kinds == sorted(kinds, key=lambda k: k != "core")       # core first
     for p in body:
         assert p["label"] and p["desc"] and p["tf"]
+        assert p["markets"] and set(p["markets"]) <= set(app_module.MARKETS), p["name"]
         assert p["indicators"] == app_module.INDICATOR_PRESETS[p["name"]]
 
 
@@ -105,5 +111,102 @@ def test_stream_status_sent_on_subscribe(client, monkeypatch):
     assert sio.is_connected()
     sio.emit("subscribe", {"symbol": "SPY"})
     events = [e for e in sio.get_received() if e["name"] == "stream_status"]
-    assert events and events[-1]["args"][0] == {"status": stream.get_status()}
+    payloads = [e["args"][0] for e in events]
+    assert {p["market"]: p["status"] for p in payloads} == stream.get_status()
     sio.disconnect()
+
+
+def test_markets_endpoint(client):
+    body = client.get("/api/markets").get_json()
+    assert body["crypto"]["default"] == "BTC-USD"
+    assert body["stocks"]["default"] in body["stocks"]["watchlist"]
+
+
+# ── Yahoo lookback ────────────────────────────────────────────────────────────
+
+def test_yf_lookback_fits_limit_and_yahoo_caps():
+    from datetime import timedelta
+    from data.source import yf_lookback, MAX_LOOKBACK_YF
+
+    # 500 daily bars ≈ 2 years of trading days, not the old fixed 5 years.
+    assert timedelta(days=500 * 7 / 5) < yf_lookback("1Day", 500) < timedelta(days=365 * 3)
+    # Grows with the limit, never past Yahoo's intraday caps.
+    assert yf_lookback("1Day", 5000) > yf_lookback("1Day", 500)
+    for tf, cap in MAX_LOOKBACK_YF.items():
+        assert yf_lookback(tf, 5000) <= cap, tf
+    assert yf_lookback("1Min", 500) == timedelta(days=7)
+
+
+# ── Hardening: A1 (Socket.IO origin), A7 (unknown preset), A8 (symbol validation) ──
+
+def test_socket_same_origin_allowed_and_cross_origin_rejected(client, monkeypatch):
+    import ws.stream as stream
+    monkeypatch.setattr(stream, "subscribe", lambda symbol: None)
+    monkeypatch.setattr(stream, "unsubscribe", lambda symbol: None)
+
+    sio = app_module.socketio.test_client(
+        app_module.app,
+        flask_test_client=client,
+        headers={"Origin": "http://localhost"},
+    )
+    assert sio.is_connected()
+    sio.disconnect()
+
+    env = {"wsgi.url_scheme": "http", "HTTP_HOST": "localhost:8000"}
+    assert app_module._allow_socket_origin("http://localhost:8000", env) is True
+    assert app_module._allow_socket_origin("https://evil.example", env) is False
+    assert app_module._allow_socket_origin(None, env) is True
+
+
+def test_unknown_preset_warns(client):
+    res = client.get("/api/chart/SPY?preset=nope")
+    body = res.get_json()
+    assert res.status_code == 200
+    assert any("unknown preset" in w for w in body["warnings"])
+
+
+@pytest.mark.parametrize("bad", ["..%5C..%5Cx", "c:%5Cx", "BAD SYMBOL", "A" * 13])
+def test_rl_signals_rejects_invalid_symbol(client, bad):
+    res = client.get(f"/api/signals/{bad}")
+    assert res.status_code == 400
+
+
+def test_rl_signals_404_hides_checked_paths(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("RL_SIGNALS_DIR", str(tmp_path))
+    res = client.get("/api/signals/NOSUCHTICKER")
+    body = res.get_json()
+    assert res.status_code == 404
+    assert "checked_paths" not in body
+
+
+# ── /api/quotes ───────────────────────────────────────────────────────────────
+
+def test_quotes_endpoint_returns_price_and_change(client, monkeypatch):
+    app_module.ds._quote_cache.clear()
+    bars = make_bars(pd.date_range("2025-01-02", periods=5, freq="B", tz="UTC"))
+    monkeypatch.setattr(app_module.ds, "get_bars", lambda symbol, tf, limit=5: bars)
+
+    res = client.get("/api/quotes?symbols=spy,qqq")
+    assert res.status_code == 200
+    quotes = res.get_json()["quotes"]
+    assert set(quotes) == {"SPY", "QQQ"}
+    expected_last = round(float(bars["close"].iloc[-1]), 4)
+    expected_prev = round(float(bars["close"].iloc[-2]), 4)
+    expected_pct = round((float(bars["close"].iloc[-1]) - float(bars["close"].iloc[-2])) / float(bars["close"].iloc[-2]) * 100.0, 2)
+    assert quotes["SPY"] == {"price": expected_last, "prevClose": expected_prev, "changePct": expected_pct}
+
+
+def test_quotes_skips_invalid_and_failed_symbols(client, monkeypatch):
+    app_module.ds._quote_cache.clear()
+    bars = make_bars(pd.date_range("2025-01-02", periods=5, freq="B", tz="UTC"))
+
+    def fake_get_bars(symbol, tf, limit=5):
+        if symbol == "BADONE":
+            raise ValueError("boom")
+        return bars
+
+    monkeypatch.setattr(app_module.ds, "get_bars", fake_get_bars)
+    res = client.get("/api/quotes?symbols=SPY,..%5Cx,BADONE")
+    assert res.status_code == 200
+    quotes = res.get_json()["quotes"]
+    assert list(quotes) == ["SPY"]

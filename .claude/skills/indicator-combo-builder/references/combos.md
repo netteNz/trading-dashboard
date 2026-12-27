@@ -21,7 +21,7 @@ stacked and momentum confirms direction at the midline.
 - Short: EMA9 < EMA21 < EMA55 AND RSI crosses below 50
 - Exit: EMA9 crosses EMA21 in opposite direction
 
-**Display:** All EMAs pane 0. RSI pane 2 with 50 level line.
+**Display:** All EMAs pane 0. RSI pane 1 with 50 level line.
 
 **Preset (Type A):**
 ```python
@@ -35,7 +35,7 @@ stacked and momentum confirms direction at the midline.
 
 ---
 
-### Trend Strength Filter (`tsf`)
+### Trend Strength Filter (`tsf`) — Implemented
 **Hypothesis:** Only trade in the direction of trend when ADX confirms the move
 has strength, filtered by MACD histogram color.
 
@@ -49,26 +49,15 @@ has strength, filtered by MACD histogram color.
 - Strength filter: ADX > 40 = strong trend, add size
 - Exit: MACD hist turns negative OR EMA cross
 
-**Display:** EMAs pane 0. ADX pane 4. MACD pane 3.
+**Display:** EMAs pane 0. ADX pane 9. MACD pane 2.
 
-**New indicator needed:** ADX (`adx`) — pandas-ta wrapper:
-```python
-import pandas_ta as ta
-
-def adx(df, period=14):
-    result = ta.adx(df["high"], df["low"], df["close"], length=period)
-    out = pd.DataFrame(index=df.index)
-    out["ADX_14"]  = result[f"ADX_{period}"]
-    out["DMP_14"]  = result[f"DMP_{period}"]   # +DI
-    out["DMN_14"]  = result[f"DMN_{period}"]   # -DI
-    return out
-```
+**Implemented in `backend/indicators/engine.py`:** `add_adx(length=14)` (`adx`).
 **Best TF:** 1D  
 **Warm-up:** 50 bars
 
 ---
 
-### Keltner Squeeze (`ksqz`)
+### Keltner Squeeze (`ksqz`) — Implemented
 **Hypothesis:** When BBands contract inside Keltner Channel (the squeeze), a
 breakout is imminent. Momentum histogram direction predicts breakout direction.
 
@@ -83,19 +72,9 @@ breakout is imminent. Momentum histogram direction predicts breakout direction.
 - Direction: Squeeze histogram positive = long breakout, negative = short
 - Exit: Histogram changes sign
 
-**Display:** BBands + Keltner pane 0. SQZ histogram pane 3.
+**Display:** BBands + Keltner pane 0. SQZ histogram + squeeze dots pane 7.
 
-**New indicator needed:** Keltner Channel (`kc`) — pandas-ta wrapper:
-```python
-def keltner(df, period=20, scalar=1.5):
-    result = ta.kc(df["high"], df["low"], df["close"],
-                   length=period, scalar=scalar)
-    out = pd.DataFrame(index=df.index)
-    out["KC_UPPER"] = result[f"KCUe_{period}_{scalar}"]
-    out["KC_MID"]   = result[f"KCBe_{period}_{scalar}"]
-    out["KC_LOWER"] = result[f"KCLe_{period}_{scalar}"]
-    return out
-```
+**Implemented in `backend/indicators/engine.py`:** `add_keltner(length=20, scalar=1.5)` (`kc`).
 **Best TF:** 15Min, 1H  
 **Warm-up:** 30 bars
 
@@ -112,7 +91,7 @@ move AND volume spikes, mean reversion is high probability.
 **Indicators:**
 - Bollinger Bands (20, 2.0) — already in codebase
 - RSI 14 — already in codebase
-- Volume (pane 1) — already displayed
+- Volume (pane 5) — already displayed
 
 **Signal logic:**
 - Long setup: Close < BB_lower AND RSI < 35 AND volume > 1.5× 20-bar avg volume
@@ -120,7 +99,7 @@ move AND volume spikes, mean reversion is high probability.
 - Confirmation: Next bar closes back inside BB
 - Exit: Price reaches BB midline (SMA 20)
 
-**Display:** BBands + SMA 20 pane 0. RSI pane 2.
+**Display:** BBands + SMA 20 pane 0. RSI pane 1.
 
 **Type A preset — no new code needed.**
 
@@ -150,7 +129,7 @@ band. Stochastic exhaustion + ATR confirms overextension.
 
 ---
 
-### Oversold Confluence (`osc`)
+### Oversold Confluence (`osc`) — Implemented
 **Hypothesis:** Triple oversold confirmation across price, money flow, and
 momentum gives high-conviction mean reversion entries.
 
@@ -159,14 +138,7 @@ momentum gives high-conviction mean reversion entries.
 - MFI 14 < 20
 - Price at or below BB_lower
 
-**New indicator needed:** Money Flow Index (`mfi`) — pandas-ta wrapper:
-```python
-def mfi(df, period=14):
-    raw = ta.mfi(df["high"], df["low"], df["close"], df["volume"], length=period)
-    out = pd.DataFrame(index=df.index)
-    out["MFI_14"] = raw
-    return out
-```
+**Implemented in `backend/indicators/engine.py`:** `add_mfi(length=14)` (`mfi`, shares pane 1 with RSI).
 **Best TF:** 1D  
 **Warm-up:** 14 bars
 
@@ -197,28 +169,22 @@ into a ribbon breakout with above-average volume.
 
 ---
 
-### VWAP Cross Scalp (`vcs`)
+### VWAP Cross Scalp (`vcs`) — Implemented
 **Hypothesis:** Price crossing VWAP with RSI momentum and ATR-defined range
 is the cleanest intraday signal on liquid instruments.
 
 **Indicators:**
-- VWAP + bands (already in codebase)
-- RSI 7 (faster RSI for scalping — need to expose `length` param)
-- ATR 14 (already in codebase)
+- VWAP + bands (`vwap`)
+- RSI 7 (`rsi`, `length=7`)
+- ATR 14 (`atr`)
 
-**Signal logic:**
-- Long: Price crosses above VWAP AND RSI_7 > 50 AND ATR is contracting
-- Short: Price crosses below VWAP AND RSI_7 < 50
+**Signal logic (`combo_signals.py` `_vcs`):**
+- Long: Price crosses above VWAP AND RSI_7 > 50 AND `atr <= atr.rolling(20).mean()`
+- Short: Price crosses below VWAP AND RSI_7 < 50 AND `atr <= atr.rolling(20).mean()`
 - Stop: Opposite VWAP band
 
-**Type A preset (RSI 7 requires kwargs):**
-```python
-{"fn": "rsi", "kwargs": {"length": 7}},
-{"fn": "vwap", "kwargs": {}},
-{"fn": "atr",  "kwargs": {}},
-```
-**Best TF:** 1Min, 5Min  
-**Warm-up:** 14 bars
+**Best TF:** 1Min, 5Min
+**Warm-up:** 34 bars
 
 ---
 
@@ -269,7 +235,7 @@ MACD confirms momentum + RSI avoids buying extended moves.
 
 ---
 
-### Wyckoff Volume Spread (`wvs`)
+### Wyckoff Volume Spread (`wvs`) — Implemented
 **Hypothesis:** Accumulation and distribution phases show as divergence between
 price spread and volume. OBV + CMF + Squeeze confirm institutional footprint.
 
@@ -278,24 +244,7 @@ price spread and volume. OBV + CMF + Squeeze confirm institutional footprint.
 - CMF 20 (money flow direction)
 - Squeeze Momentum (volatility compression)
 
-**New indicators needed:**
-- OBV (`obv`) — pandas-ta wrapper:
-```python
-def obv_indicator(df):
-    raw = ta.obv(df["close"], df["volume"])
-    out = pd.DataFrame(index=df.index)
-    out["OBV"] = raw
-    out["OBV_EMA"] = raw.ewm(span=21, adjust=False).mean()
-    return out
-```
-- CMF (`cmf`) — pandas-ta wrapper:
-```python
-def cmf(df, period=20):
-    raw = ta.cmf(df["high"], df["low"], df["close"], df["volume"], length=period)
-    out = pd.DataFrame(index=df.index)
-    out["CMF_20"] = raw
-    return out
-```
+**Implemented in `backend/indicators/engine.py`:** `add_obv(signal=21)` (`obv`, pane 10) and `add_cmf(length=20)` (`cmf`, pane 11).
 **Best TF:** 1D  
 **Warm-up:** 21 bars
 
@@ -305,50 +254,45 @@ def cmf(df, period=20):
 
 ---
 
-### Market Regime Detector (`mrd`)
+### Market Regime Detector (`mrd` / preset `regime`) — Implemented
 **Hypothesis:** Markets cycle through 4 regimes: Trending Up, Trending Down,
 Ranging, High Volatility. Identifying regime first prevents strategy mismatch.
 
-**Inputs:**
-- ADX 14 (trend strength)
-- ATR% = ATR/Close × 100 (normalised volatility)
-- RSI 14 zone: <40 bear, 40-60 neutral, >60 bull
+**Module:** `backend/indicators/custom/regime.py` (`pane: 12`, per-bar `colorMap` + `valueMap` legend labels).
 
-**Output columns:**
-- `MRD_REGIME`: 0=range, 1=trend_up, 2=trend_down, 3=high_vol
-- `MRD_ADX`: raw ADX value
-- `MRD_ATRPCT`: ATR as % of price
+**Inputs:** ADX 14, ATR% (`ATR / Close * 100`, 50-bar 85th pct quantile), RSI 14.
 
-**Logic:**
-```python
-conditions = [
-    (adx > 25) & (rsi > 55),           # trending up
-    (adx > 25) & (rsi < 45),           # trending down
-    atr_pct > atr_pct.rolling(50).quantile(0.85),  # high vol
-]
-choices = [1, 2, 3]
-regime = np.select(conditions, choices, default=0)
-```
-**Type B — new custom indicator.**  
-**Best TF:** 1D  
-**Warm-up:** 50 bars
+**Output column (`MRD_REGIME`):**
+- `1` → `TREND UP` (green, `ADX > 25` and `RSI > 55`)
+- `-1` → `TREND DN` (red, `ADX > 25` and `RSI < 45`)
+- `2` → `HIGH VOL` (amber, `ATR% > rolling 85th pct`)
+- `0` → `RANGE` (gray, default; `NaN` during warm-up)
+
+Trend takes precedence over high volatility. Preset `regime` combines `mrd + adx + atr`.
+**Best TF:** 1D · **Warm-up:** 50 bars
 
 ---
 
-### Divergence Scanner (`divs`)
-**Hypothesis:** When price makes a new high/low but RSI and MACD do not
-confirm, the trend is exhausting. Triple divergence = very high conviction.
+### Divergence Scanner (`divs`) — Implemented
+**Hypothesis:** Confirmed divergence across multiple oscillators reduces false reversal signals.
+
+**Implementation:** `combo_signals.py` (`_divs`) reuses the tie-safe, non-repainting `_divergence()` pivot helper (`k=3`, `min_gap=5`, `max_gap=60`) across **RSI 14** (`osc_mid=50.0`), **MACD histogram**, and **OBV**. Emits BUY/SELL on confirmation bar when ≥2 of 3 agree.
+
+**Preset `divs`:** `rsi + macd + obv + atr + sig(combo="divs")`.
+**Best TF:** 1H, 1D · **Markets:** stocks, crypto.
+
+---
+
+### Volume Delta Proxy (`vdelta`) — Implemented
+**Hypothesis:** Intrabar close location relative to the high-low range approximates buying vs selling pressure when tick/orderflow data isn't available.
+
+**Module:** `backend/indicators/custom/volume_delta.py` (`pane: 13`, sign-colored histogram + cumulative delta line).
 
 **Output columns:**
-- `DIV_RSI`: +1 bullish, -1 bearish, 0 none
-- `DIV_MACD`: +1 bullish, -1 bearish, 0 none
-- `DIV_SCORE`: sum of above (-2 to +2) — plot as histogram
+- `VDELTA`: `volume * ((close - low) - (high - close)) / (high - low)` (`0.0` on zero-range dojis)
+- `VDELTA_CUM`: rolling sum over `cum_period` bars (default `20`, configurable `2..200`)
 
-**Implementation:** Uses `_detect_divergence()` pattern from quant-indicator-builder.
-
-**Type B — new custom indicator.**  
-**Best TF:** 1H, 1D  
-**Warm-up:** 26 bars (MACD slow)
+Strictly trailing, zero look-ahead.
 
 ---
 
@@ -373,3 +317,31 @@ here because it's a single pass. Document in code comments.
 **Type B — new custom indicator.**  
 **Best TF:** 1H  
 **Warm-up:** 50 bars (ATR normalisation window)
+
+---
+
+### RSI Divergence (`rdiv`) — Implemented
+**Hypothesis:** Price making a lower low while RSI makes a higher low (and bearish mirror) marks momentum exhaustion. Confirmed 3 bars after the pivot so markers never repaint.
+**Indicators:** RSI 14 + `sig` (`combo="rdiv"`).
+**Best TF:** 1H, 1D · **Markets:** stocks, crypto.
+
+---
+
+## CRYPTO-ONLY (`markets: ["crypto"]`)
+
+Volume-spike combos stay stocks-only because single-venue Alpaca crypto volume is thin.
+
+### Bull Market Support Band (`bmsb`) — Implemented
+**Hypothesis:** Reclaiming or losing the weekly/daily SMA 20 + EMA 21 support band signals macro crypto trend shifts.
+**Indicators:** SMA 20 + EMA 21 + `sig` (`combo="bmsb"`).
+**Best TF:** 1W, 1D · **Markets:** crypto.
+
+### Crypto Trend Pullback (`cpb`) — Implemented
+**Hypothesis:** Buying pullbacks in an EMA 21/55 uptrend when RSI reclaims 40 (and mirror at 60 in downtrends).
+**Indicators:** EMA 21/55 + RSI 14 + `sig` (`combo="cpb"`).
+**Best TF:** 1H, 1D · **Markets:** crypto.
+
+### UTC VWAP Breakout (`uvb`) — Implemented
+**Hypothesis:** Break of the UTC-day anchored VWAP band with ADX > 20 and rising ATR captures 24/7 intraday crypto breakouts.
+**Indicators:** VWAP (UTC anchor) + ADX 14 + ATR 14 + `sig` (`combo="uvb"`).
+**Best TF:** 5Min, 15Min · **Markets:** crypto.

@@ -116,11 +116,12 @@ def _wvs(df, **_):
 
 def _vrb(df, anchor="session", **_):
     vw = vwap_band(df, anchor=anchor)
+    has_band = vw["VWAP_UPPER"] > vw["VWAP_LOWER"]
     k = _pick(ta.stoch(df["high"], df["low"], df["close"]), "STOCHk")
     atr = ta.atr(df["high"], df["low"], df["close"], 14)
     calm = atr < atr.rolling(20).mean()
-    buy  = (df["low"]  <= vw["VWAP_LOWER"]) & (k < 20) & calm
-    sell = (df["high"] >= vw["VWAP_UPPER"]) & (k > 80) & calm
+    buy  = has_band & (df["low"]  <= vw["VWAP_LOWER"]) & (k < 20) & calm
+    sell = has_band & (df["high"] >= vw["VWAP_UPPER"]) & (k > 80) & calm
     return buy, sell
 
 
@@ -139,12 +140,113 @@ def _vcs(df, anchor="session", **_):
     c = df["close"]
     vwap = vwap_band(df, anchor=anchor)["VWAP"]
     rsi7 = ta.rsi(c, 7)
-    return _cross_above(c, vwap) & (rsi7 > 50), _cross_below(c, vwap) & (rsi7 < 50)
+    atr = ta.atr(df["high"], df["low"], c, 14)
+    calm = atr <= atr.rolling(20).mean()
+    return (_cross_above(c, vwap) & (rsi7 > 50) & calm,
+            _cross_below(c, vwap) & (rsi7 < 50) & calm)
+
+
+# ── crypto (24/7) rules ───────────────────────────────────────────────────────
+
+def _bmsb(df, **_):
+    """Bull Market Support Band: SMA 20 + EMA 21 (the BTC cycle reference on 1W)."""
+    c = df["close"]
+    s20, e21 = ta.sma(c, 20), ta.ema(c, 21)
+    top, bottom = pd.concat([s20, e21], axis=1).max(axis=1), pd.concat([s20, e21], axis=1).min(axis=1)
+    return _cross_above(c, top), _cross_below(c, bottom)
+
+
+def _cpb(df, **_):
+    """Trend pullback: in an EMA 21/55 trend, RSI dips past 40 (60) and reclaims it.
+    Crypto trends ride RSI 70+, so fading extremes fails; buying dips in trend doesn't."""
+    c = df["close"]
+    e21, e55 = ta.ema(c, 21), ta.ema(c, 55)
+    rsi = ta.rsi(c, 14)
+    return (e21 > e55) & _cross_above(rsi, 40), (e21 < e55) & _cross_below(rsi, 60)
+
+
+def _uvb(df, anchor="utc", **_):
+    """Breakout through the UTC-day VWAP band with ADX trend and expanding ATR.
+    (No volume-spike filter: single-venue crypto volume is too thin to trust.)"""
+    c = df["close"]
+    vw = vwap_band(df, anchor=anchor)
+    adx = _adx(df)
+    atr = ta.atr(df["high"], df["low"], c, 14)
+    expanding = (adx > 20) & (atr > atr.rolling(20).mean())
+    has_band = vw["VWAP_UPPER"] > vw["VWAP_LOWER"]
+    return ((has_band & _cross_above(c, vw["VWAP_UPPER"]) & expanding),
+            (has_band & _cross_below(c, vw["VWAP_LOWER"]) & expanding))
+
+
+# ── divergence (both markets) ─────────────────────────────────────────────────
+
+def _divergence(price: pd.Series, osc: pd.Series, k: int, min_gap: int, max_gap: int,
+                lows: bool, osc_mid: float | None = None) -> pd.Series:
+    """
+    True on the bar that confirms a pivot (k bars after it) whose price makes a
+    new extreme vs the previous pivot while `osc` does not.
+
+    A pivot at p = t - k is confirmed at t when price[p] is the extreme of
+    p-k … p+k: that window ends at t, so only bars up to t are used.
+    Consecutive tied extrema (flat plateaus) are deduplicated so `prev_pos` is
+    not overwritten with gap=1.
+    """
+    roll = price.rolling(2 * k + 1)
+    raw_conf = (price.shift(k) == (roll.min() if lows else roll.max())) & osc.shift(k).notna()
+    conf = raw_conf & ~raw_conf.shift(1, fill_value=False)
+
+    pos = pd.Series(range(len(price)), index=price.index, dtype=float)
+    piv_price = price.shift(k).where(conf)
+    piv_osc   = osc.shift(k).where(conf)
+    piv_pos   = (pos - k).where(conf)
+    prev_price = piv_price.ffill().shift(1)
+    prev_osc   = piv_osc.ffill().shift(1)
+    prev_pos   = piv_pos.ffill().shift(1)
+
+    gap = piv_pos - prev_pos
+    if lows:
+        div = (piv_price < prev_price) & (piv_osc > prev_osc)
+        if osc_mid is not None:
+            div = div & (piv_osc < osc_mid)
+    else:
+        div = (piv_price > prev_price) & (piv_osc < prev_osc)
+        if osc_mid is not None:
+            div = div & (piv_osc > osc_mid)
+    return conf & div & gap.between(min_gap, max_gap)
+
+
+def _rdiv(df, k=3, min_gap=5, max_gap=60, **_):
+    """Confirmed RSI divergence: lower price low + higher RSI low → BUY, mirror → SELL.
+    Marked k bars after the swing, when the pivot is known, so it never repaints."""
+    rsi = ta.rsi(df["close"], 14)
+    return (_divergence(df["low"],  rsi, k, min_gap, max_gap, lows=True,  osc_mid=50.0),
+            _divergence(df["high"], rsi, k, min_gap, max_gap, lows=False, osc_mid=50.0))
+
+
+def _divs(df, k=3, min_gap=5, max_gap=60, **_):
+    """Confirmed 2-of-3 divergence across RSI(14), MACD histogram, and OBV."""
+    c = df["close"]
+    rsi = ta.rsi(c, 14)
+    macd_h = _macd_hist(c)
+    obv = ta.obv(c, _vol_float(df))
+
+    buy_votes = (
+        _divergence(df["low"], rsi,    k, min_gap, max_gap, lows=True, osc_mid=50.0).astype(int)
+        + _divergence(df["low"], macd_h, k, min_gap, max_gap, lows=True).astype(int)
+        + _divergence(df["low"], obv,    k, min_gap, max_gap, lows=True).astype(int)
+    )
+    sell_votes = (
+        _divergence(df["high"], rsi,    k, min_gap, max_gap, lows=False, osc_mid=50.0).astype(int)
+        + _divergence(df["high"], macd_h, k, min_gap, max_gap, lows=False).astype(int)
+        + _divergence(df["high"], obv,    k, min_gap, max_gap, lows=False).astype(int)
+    )
+    return buy_votes >= 2, sell_votes >= 2
 
 
 SIGNAL_RULES = {
     "ttp": _ttp, "tsf": _tsf, "ksqz": _ksqz, "bbrsi": _bbrsi, "osc": _osc,
     "tmt": _tmt, "wvs": _wvs, "vrb": _vrb, "mburst": _mburst, "vcs": _vcs,
+    "bmsb": _bmsb, "cpb": _cpb, "uvb": _uvb, "rdiv": _rdiv, "divs": _divs,
 }
 
 

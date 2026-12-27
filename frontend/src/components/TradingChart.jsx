@@ -7,6 +7,7 @@ import {
   LineType,
 } from "lightweight-charts";
 import { mergeTick, rlTradeMarkers, TF_SECONDS } from "../lib/bars";
+import { BandFillPrimitive } from "../lib/bandFillPrimitive";
 
 const CHART_THEME = {
   layout: {
@@ -112,6 +113,7 @@ export default function TradingChart({
   const chartRef     = useRef(null);
   const seriesMap    = useRef({});
   const panesRef     = useRef({});   // pane index → { chart, el } (sub-charts)
+  const primitivesRef = useRef([]);  // attached series primitives (band fills)
   const liveBarRef   = useRef(null); // the bar live ticks are merged into
   const viewRef      = useRef({ key: null, range: null });
   const layoutRef    = useRef(null);
@@ -158,8 +160,22 @@ export default function TradingChart({
       : null;
 
     // ── Pane 0 overlays (main chart) + markers ──────────────────────────────
+    primitivesRef.current = [];
+    const pane0 = indicators.filter(i => i.pane === 0);
+    // Use straight segments for every series in a filled band group so the canvas
+    // fill polygon aligns pixel-for-pixel with the outer lines at any zoom level.
+    const bandGroups = new Set(pane0.filter(i => i.fillTo && i.group).map(i => i.group));
+    const bandKeys = new Set();
+    for (const ind of pane0) {
+      if (ind.fillTo) {
+        bandKeys.add(ind.key);
+        bandKeys.add(ind.fillTo);
+      }
+      if (ind.group && bandGroups.has(ind.group)) bandKeys.add(ind.key);
+    }
+
     const markers = [];
-    for (const ind of indicators.filter(i => i.pane === 0)) {
+    for (const ind of pane0) {
       if (ind.type === "scatter") {
         if (!showSignals) continue;
         const buy = ind.key.includes("BUY");
@@ -174,17 +190,33 @@ export default function TradingChart({
           });
         }
       } else {
+        const lastValVis = ind.lastValueVisible ?? true;
         const series = chart.addLineSeries({
           color:     ind.color,
-          lineWidth: 1.5,
+          lineWidth: ind.lineWidth ?? 1.5,
           lineStyle: lineStyleFromStr(ind.lineStyle),
-          lineType:  LineType.Curved,
-          title:     ind.label,
+          lineType:  bandKeys.has(ind.key) ? LineType.Simple : LineType.Curved,
+          // Lightweight Charts renders `title` on the right axis even when lastValueVisible is false.
+          title:     lastValVis ? (ind.groupLabel ?? ind.label) : "",
           priceLineVisible: false,
-          lastValueVisible: true,
+          lastValueVisible: lastValVis,
         });
         series.setData(seriesData(candles, ind.key));
         seriesMap.current[ind.key] = series;
+      }
+    }
+
+    // Attach band fill primitives after every pane-0 series exists so upper/lower
+    // pairs can each convert prices against their own series baseline (% mode).
+    for (const ind of pane0) {
+      if (ind.fillTo && ind.fillColor) {
+        const upperSeries = seriesMap.current[ind.key];
+        const lowerSeries = seriesMap.current[ind.fillTo];
+        if (upperSeries && lowerSeries) {
+          const prim = new BandFillPrimitive(candles, ind.key, ind.fillTo, ind.fillColor, lowerSeries);
+          upperSeries.attachPrimitive(prim);
+          primitivesRef.current.push(prim);
+        }
       }
     }
 
@@ -413,7 +445,24 @@ export default function TradingChart({
           makeSpan(`C ${fmtPrice(bar.close)}`, "#e6edf3"),
           makeSpan(`V ${fmtVol(bar.volume)}`, "#fbbf24"),
         );
+        const seenGroups = new Set();
         for (const ind of mainInds) {
+          if (ind.group) {
+            if (seenGroups.has(ind.group)) continue;
+            seenGroups.add(ind.group);
+            const members = mainInds.filter(m => m.group === ind.group);
+            const vals = members.filter(m => bar[m.key] != null);
+            if (!vals.length) continue;
+            const primary = members.find(m => m.lastValueVisible) ?? members[0];
+            const cluster = document.createElement("span");
+            cluster.style.cssText = "display:inline-flex;gap:5px";
+            cluster.append(makeSpan(ind.groupLabel ?? ind.label, primary.color));
+            for (const m of vals) {
+              cluster.append(makeSpan(`${m.shortLabel ?? m.label} ${fmtPrice(bar[m.key])}`, m.color));
+            }
+            legendEl.append(cluster);
+            continue;
+          }
           const val = bar[ind.key];
           if (val != null) legendEl.append(makeSpan(`${ind.label} ${fmtPrice(val)}`, ind.color));
         }
@@ -500,6 +549,7 @@ export default function TradingChart({
       chartRef.current  = null;
       seriesMap.current = {};
       panesRef.current  = {};
+      primitivesRef.current = [];
     };
   }, [data, rlSignals, showSignals, timeframe, viewKey]);
 
@@ -508,6 +558,7 @@ export default function TradingChart({
   // Switch Linear / Log / % scale without rebuilding the chart or losing zoom.
   useEffect(() => {
     chartRef.current?.priceScale("right").applyOptions({ mode: toPriceScaleMode(priceScaleMode) });
+    for (const p of primitivesRef.current) p.requestUpdate();
   }, [priceScaleMode]);
 
   // Reset zoom back to the most recent DEFAULT_VISIBLE_BARS bars.

@@ -278,3 +278,26 @@ def test_volume_delta_preserves_nan_and_clips_negative_volume(daily_bars):
     engine = IndicatorEngine(df).add_volume_delta(cum_period=5)
     assert np.isnan(engine.df["VDELTA"].iloc[0])
     assert engine.df["VDELTA"].iloc[1] == 0.0
+
+
+def test_keltner_and_vwap_band_fill_and_group_metadata(daily_bars):
+    engine = IndicatorEngine(daily_bars).add_keltner(length=20, scalar=1.5).add_vwap_band(anchor="rolling", period=20)
+    by_key = {m["key"]: m for m in engine._indicator_meta}
+
+    kc_u, kc_m, kc_l = by_key["KC_UPPER"], by_key["KC_MID"], by_key["KC_LOWER"]
+    assert kc_u["fillTo"] == "KC_LOWER"
+    assert kc_u["fillColor"].startswith("rgba(")
+    assert kc_u["lastValueVisible"] is False
+    assert kc_u["group"] == "KC"
+    assert kc_u["groupLabel"] == "KC(20,1.5)"
+    assert kc_m["lastValueVisible"] is True
+    assert kc_l["lastValueVisible"] is False
+
+    vw_m, vw_u, vw_l = by_key["VWAP"], by_key["VWAP_UPPER"], by_key["VWAP_LOWER"]
+    assert vw_m["label"] == "VWAP (20)"
+    assert vw_m["lastValueVisible"] is True
+    assert vw_u["fillTo"] == "VWAP_LOWER"
+    assert vw_u["fillColor"].startswith("rgba(")
+    assert vw_u["lastValueVisible"] is False
+    assert vw_u["group"] == "VWAP"
+    assert vw_l["lastValueVisible"] is False

@@ -190,13 +190,39 @@ class IndicatorEngine:
         kc = ta.kc(self.df["high"], self.df["low"], self.df["close"], length=length, scalar=scalar)
         if kc is not None:
             sfx = self._suffix("KC_UPPER")
+            tag = f"KC({length},{scalar:g})"
+            group_id = "KC" + sfx
             # Column names embed the scalar as written (KCLe_20_2 vs KCLe_20_2.0): match on prefix.
-            for prefix, base, label in [("KCU", "KC_UPPER", "KC Upper"), ("KCB", "KC_MID", "KC Mid"),
-                                        ("KCL", "KC_LOWER", "KC Lower")]:
-                src = [c for c in kc.columns if c.startswith(prefix)][0]
-                self.df[base + sfx] = kc[src]
-                self._indicator_meta.append({"key": base + sfx, "type": "line", "pane": 0,
-                                             "color": "#2dd4bf", "label": label, "lineStyle": "dotted"})
+            upper_src = [c for c in kc.columns if c.startswith("KCU")][0]
+            mid_src   = [c for c in kc.columns if c.startswith("KCB")][0]
+            lower_src = [c for c in kc.columns if c.startswith("KCL")][0]
+            upper_key = "KC_UPPER" + sfx
+            mid_key   = "KC_MID"   + sfx
+            lower_key = "KC_LOWER" + sfx
+            self.df[upper_key] = kc[upper_src]
+            self.df[mid_key]   = kc[mid_src]
+            self.df[lower_key] = kc[lower_src]
+            self._indicator_meta.extend([
+                {
+                    "key": upper_key, "type": "line", "pane": 0,
+                    "color": "#2dd4bfb3", "label": f"{tag} Upper",
+                    "lineStyle": "dotted", "lineWidth": 1, "lastValueVisible": False,
+                    "fillTo": lower_key, "fillColor": "rgba(45, 212, 191, 0.07)",
+                    "group": group_id, "groupLabel": tag, "shortLabel": "U",
+                },
+                {
+                    "key": mid_key, "type": "line", "pane": 0,
+                    "color": "#5eead4", "label": f"{tag} Mid",
+                    "lineStyle": "dotted", "lineWidth": 1.5, "lastValueVisible": True,
+                    "group": group_id, "groupLabel": tag, "shortLabel": "M",
+                },
+                {
+                    "key": lower_key, "type": "line", "pane": 0,
+                    "color": "#2dd4bfb3", "label": f"{tag} Lower",
+                    "lineStyle": "dotted", "lineWidth": 1, "lastValueVisible": False,
+                    "group": group_id, "groupLabel": tag, "shortLabel": "L",
+                },
+            ])
         return self
 
     def add_mfi(self, length: int = 14) -> "IndicatorEngine":
@@ -256,9 +282,29 @@ class IndicatorEngine:
         result = vwap_band(self.df, std_mult=std_mult, period=period, anchor=anchor)
         self._concat(result, sfx)
         label = {"session": "VWAP", "utc": "VWAP (UTC)"}.get(anchor, f"VWAP ({period})")
-        self._indicator_meta.append({"key": "VWAP"       + sfx, "type": "line", "pane": 0, "color": "#f0883e", "label": label})
-        self._indicator_meta.append({"key": "VWAP_UPPER" + sfx, "type": "line", "pane": 0, "color": "#f0883e44", "label": "VWAP Upper", "lineStyle": "dashed"})
-        self._indicator_meta.append({"key": "VWAP_LOWER" + sfx, "type": "line", "pane": 0, "color": "#f0883e44", "label": "VWAP Lower", "lineStyle": "dashed"})
+        group_id = "VWAP" + sfx
+        # Keep VWAP{sfx} first with its exact anchor label (tests assert meta[0]["label"]).
+        self._indicator_meta.extend([
+            {
+                "key": "VWAP" + sfx, "type": "line", "pane": 0,
+                "color": "#f0883e", "label": label,
+                "lineWidth": 1.5, "lastValueVisible": True,
+                "group": group_id, "groupLabel": label, "shortLabel": "M",
+            },
+            {
+                "key": "VWAP_UPPER" + sfx, "type": "line", "pane": 0,
+                "color": "#f0883e99", "label": "VWAP Upper",
+                "lineStyle": "dashed", "lineWidth": 1, "lastValueVisible": False,
+                "fillTo": "VWAP_LOWER" + sfx, "fillColor": "rgba(240, 136, 62, 0.06)",
+                "group": group_id, "groupLabel": label, "shortLabel": "U",
+            },
+            {
+                "key": "VWAP_LOWER" + sfx, "type": "line", "pane": 0,
+                "color": "#f0883e99", "label": "VWAP Lower",
+                "lineStyle": "dashed", "lineWidth": 1, "lastValueVisible": False,
+                "group": group_id, "groupLabel": label, "shortLabel": "L",
+            },
+        ])
         return self
 
     def add_momentum_oscillator(self, period: int = 14, smooth: int = 3) -> "IndicatorEngine":

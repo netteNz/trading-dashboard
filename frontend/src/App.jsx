@@ -251,6 +251,7 @@ export default function App() {
   }, [rawQuotes, lastTick, symbol, latestCandle]);
 
   const prevClose = latestCandle?.close ?? null;
+  const hasScorecard = !!(data && showSignals && Object.keys(data.stats ?? {}).length > 0);
 
   return (
     <div
@@ -321,12 +322,19 @@ export default function App() {
       {/* ── Main body ── */}
       <div className="flex flex-1 overflow-hidden">
         <main className="flex-1 overflow-auto relative bg-surface-0">
-          {loading && (
+          {loading && !data && (
             <div className="absolute inset-0 flex items-center justify-center z-10 bg-surface-0/80">
               <div className="flex flex-col items-center gap-3">
                 <div className="w-5 h-5 border-2 border-accent-cyan border-t-transparent rounded-full animate-spin" />
                 <span className="text-[11px] font-mono text-surface-4">Fetching {symbol}…</span>
               </div>
+            </div>
+          )}
+
+          {loading && data && (
+            <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-1/90 border border-surface-3 text-[10px] font-mono text-surface-4 pointer-events-none">
+              <span className="w-2.5 h-2.5 border border-accent-cyan border-t-transparent rounded-full animate-spin" />
+              <span>Updating…</span>
             </div>
           )}
 
@@ -372,6 +380,8 @@ export default function App() {
                 viewKey={`${data.symbol}|${data.timeframe}`}
                 priceScaleMode={priceScaleMode}
                 resetZoomNonce={resetZoomNonce}
+                hasScorecard={hasScorecard}
+                onNewBar={refetch}
               />
             </div>
           )}

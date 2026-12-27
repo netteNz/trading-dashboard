@@ -114,9 +114,10 @@ Wire into engine:
 from indicators.systems.<name>.compute import compute as <name>_compute
 
 def add_<name>(self, **kwargs) -> "IndicatorEngine":
+    sfx = self._suffix("<FIRST_COL>")
     result = <name>_compute(self.df, **kwargs)
-    self.df = pd.concat([self.df, result], axis=1)
-    # append meta entries ...
+    self._concat(result, sfx)
+    # append meta entries using "<COL>" + sfx ...
     return self
 ```
 

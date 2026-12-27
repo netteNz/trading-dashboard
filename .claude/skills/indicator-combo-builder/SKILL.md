@@ -102,7 +102,7 @@ Before writing any code, answer all 7 questions:
 4. **Timeframe alignment** — Primary TF + higher-TF context TF?
 
 5. **Display layout** — Which panes? Which as overlays vs sub-panes?
-   Follow pane rules: 0=price, 1=vol, 2=first osc, 3=second osc, 4+=new
+   Follow the fixed pane layout table below (`0=price, 1=RSI/MFI, 2=MACD, 3=ATR, 4=Stoch, 5=Volume, ..., 14+=next free`).
 
 6. **Risk context** — Does this combo include a volatility/ATR element?
    Every complete system should have one.

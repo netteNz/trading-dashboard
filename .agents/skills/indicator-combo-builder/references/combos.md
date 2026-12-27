@@ -21,7 +21,7 @@ stacked and momentum confirms direction at the midline.
 - Short: EMA9 < EMA21 < EMA55 AND RSI crosses below 50
 - Exit: EMA9 crosses EMA21 in opposite direction
 
-**Display:** All EMAs pane 0. RSI pane 2 with 50 level line.
+**Display:** All EMAs pane 0. RSI pane 1 with 50 level line.
 
 **Preset (Type A):**
 ```python
@@ -49,20 +49,9 @@ has strength, filtered by MACD histogram color.
 - Strength filter: ADX > 40 = strong trend, add size
 - Exit: MACD hist turns negative OR EMA cross
 
-**Display:** EMAs pane 0. ADX pane 4. MACD pane 3.
+**Display:** EMAs pane 0. ADX pane 9. MACD pane 2.
 
-**New indicator needed:** ADX (`adx`) — pandas-ta wrapper:
-```python
-import pandas_ta as ta
-
-def adx(df, period=14):
-    result = ta.adx(df["high"], df["low"], df["close"], length=period)
-    out = pd.DataFrame(index=df.index)
-    out["ADX_14"]  = result[f"ADX_{period}"]
-    out["DMP_14"]  = result[f"DMP_{period}"]   # +DI
-    out["DMN_14"]  = result[f"DMN_{period}"]   # -DI
-    return out
-```
+**Implemented in `backend/indicators/engine.py`:** `add_adx(length=14)` (`adx`).
 **Best TF:** 1D  
 **Warm-up:** 50 bars
 
@@ -83,19 +72,9 @@ breakout is imminent. Momentum histogram direction predicts breakout direction.
 - Direction: Squeeze histogram positive = long breakout, negative = short
 - Exit: Histogram changes sign
 
-**Display:** BBands + Keltner pane 0. SQZ histogram pane 3.
+**Display:** BBands + Keltner pane 0. SQZ histogram + squeeze dots pane 7.
 
-**New indicator needed:** Keltner Channel (`kc`) — pandas-ta wrapper:
-```python
-def keltner(df, period=20, scalar=1.5):
-    result = ta.kc(df["high"], df["low"], df["close"],
-                   length=period, scalar=scalar)
-    out = pd.DataFrame(index=df.index)
-    out["KC_UPPER"] = result[f"KCUe_{period}_{scalar}"]
-    out["KC_MID"]   = result[f"KCBe_{period}_{scalar}"]
-    out["KC_LOWER"] = result[f"KCLe_{period}_{scalar}"]
-    return out
-```
+**Implemented in `backend/indicators/engine.py`:** `add_keltner(length=20, scalar=1.5)` (`kc`).
 **Best TF:** 15Min, 1H  
 **Warm-up:** 30 bars
 
@@ -112,7 +91,7 @@ move AND volume spikes, mean reversion is high probability.
 **Indicators:**
 - Bollinger Bands (20, 2.0) — already in codebase
 - RSI 14 — already in codebase
-- Volume (pane 1) — already displayed
+- Volume (pane 5) — already displayed
 
 **Signal logic:**
 - Long setup: Close < BB_lower AND RSI < 35 AND volume > 1.5× 20-bar avg volume
@@ -120,7 +99,7 @@ move AND volume spikes, mean reversion is high probability.
 - Confirmation: Next bar closes back inside BB
 - Exit: Price reaches BB midline (SMA 20)
 
-**Display:** BBands + SMA 20 pane 0. RSI pane 2.
+**Display:** BBands + SMA 20 pane 0. RSI pane 1.
 
 **Type A preset — no new code needed.**
 
@@ -159,14 +138,7 @@ momentum gives high-conviction mean reversion entries.
 - MFI 14 < 20
 - Price at or below BB_lower
 
-**New indicator needed:** Money Flow Index (`mfi`) — pandas-ta wrapper:
-```python
-def mfi(df, period=14):
-    raw = ta.mfi(df["high"], df["low"], df["close"], df["volume"], length=period)
-    out = pd.DataFrame(index=df.index)
-    out["MFI_14"] = raw
-    return out
-```
+**Implemented in `backend/indicators/engine.py`:** `add_mfi(length=14)` (`mfi`, shares pane 1 with RSI).
 **Best TF:** 1D  
 **Warm-up:** 14 bars
 
@@ -272,24 +244,7 @@ price spread and volume. OBV + CMF + Squeeze confirm institutional footprint.
 - CMF 20 (money flow direction)
 - Squeeze Momentum (volatility compression)
 
-**New indicators needed:**
-- OBV (`obv`) — pandas-ta wrapper:
-```python
-def obv_indicator(df):
-    raw = ta.obv(df["close"], df["volume"])
-    out = pd.DataFrame(index=df.index)
-    out["OBV"] = raw
-    out["OBV_EMA"] = raw.ewm(span=21, adjust=False).mean()
-    return out
-```
-- CMF (`cmf`) — pandas-ta wrapper:
-```python
-def cmf(df, period=20):
-    raw = ta.cmf(df["high"], df["low"], df["close"], df["volume"], length=period)
-    out = pd.DataFrame(index=df.index)
-    out["CMF_20"] = raw
-    return out
-```
+**Implemented in `backend/indicators/engine.py`:** `add_obv(signal=21)` (`obv`, pane 10) and `add_cmf(length=20)` (`cmf`, pane 11).
 **Best TF:** 1D  
 **Warm-up:** 21 bars
 

@@ -123,7 +123,7 @@ Capture anything non-obvious:
 
 ## Phase 2 — Write HANDOFF.md
 
-Write the file to `{project_root}/HANDOFF.md`.
+Write the file to `{project_root}/HANDOFF.md` (or `{project_root}/docs/HANDOFF.md` if the repo already maintains its handoff there, as in `trading-dashboard`).
 
 Use the exact template below. Sections marked `<!-- required -->` must always be present.
 Sections marked `<!-- if applicable -->` are omitted when not relevant.

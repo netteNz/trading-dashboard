@@ -127,23 +127,6 @@ def <indicator_name>(df: pd.DataFrame, period: int = 14) -> pd.DataFrame:
 
 **File:** `backend/indicators/engine.py`
 
-Add an `add_<indicator>` method to the `IndicatorEngine` class:
-
-```python
-from indicators.custom.<indicator_name> import <indicator_name>
-
-class IndicatorEngine:
-    # existing methods ...
-
-    def add_<indicator>(self, period: int = 14, **kwargs) -> "IndicatorEngine":
-        """Add <Indicator Name> to the DataFrame."""
-        result = <indicator_name>(self.df, period=period, **kwargs)
-        self.df = pd.concat([self.df, result], axis=1)
-        return self   # keep chain intact
-```
-
-### Series Registration (`_indicator_meta` + `_signal_cols`)
-
 Use `self._suffix(...)` + `self._concat(result, sfx)` so adding the same indicator twice gets `_2`/`_3` suffixes instead of colliding, and append render metadata to `self._indicator_meta`:
 
 ```python
@@ -242,7 +225,7 @@ The chart renders series dynamically from `data.indicators` (including `squeezeD
 | Ichimoku | `ta.ichimoku()` | — | multiple |
 | VWAP | custom `vwap_band.py` | period, std_mult | `VWAP, VWAP_UPPER, VWAP_LOWER` |
 
-### Momentum / Oscillators (pane 2+)
+### Momentum / Oscillators (pane 1+)
 | Indicator | pandas-ta fn | Key params | Output cols |
 |-----------|-------------|-----------|-------------|
 | RSI | `ta.rsi()` | length | `RSI_<n>` |
@@ -266,7 +249,7 @@ The chart renders series dynamically from `data.indicators` (including `squeezeD
 | OBV | `ta.obv()` | — | `OBV` |
 | VWAP | custom | — | see above |
 | CMF | `ta.cmf()` | length | `CMF_<n>` |
-| Volume Profile | custom `engine.add_volume_profile()` | bins | `VOL_HIST` |
+| Volume Profile | custom `engine.add_volume_profile()` | — | `volume, VOL_MA` (pane 5) |
 
 ---
 

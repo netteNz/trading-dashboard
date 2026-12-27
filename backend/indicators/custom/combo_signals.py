@@ -9,6 +9,7 @@ shift is positive — so a marker never moves once its bar has closed.
 import pandas as pd
 import pandas_ta as ta
 
+from indicators.helpers import money_flow_index, safe_pick, safe_series
 from indicators.custom.momentum import squeeze_momentum
 from indicators.custom.vwap_band import vwap_band
 
@@ -28,21 +29,51 @@ def _cross_below(s: pd.Series, level) -> pd.Series:
     return (s < level) & (s.shift(1) >= (level.shift(1) if isinstance(level, pd.Series) else level))
 
 
-def _pick(frame: pd.DataFrame, prefix: str) -> pd.Series:
-    return frame[[c for c in frame.columns if c.startswith(prefix)][0]]
+def _ema(s: pd.Series, length: int) -> pd.Series:
+    return safe_series(ta.ema(s, length), s.index)
+
+
+def _sma(s: pd.Series, length: int) -> pd.Series:
+    return safe_series(ta.sma(s, length), s.index)
+
+
+def _rsi(s: pd.Series, length: int = 14) -> pd.Series:
+    return safe_series(ta.rsi(s, length), s.index)
+
+
+def _atr(df: pd.DataFrame, length: int = 14) -> pd.Series:
+    return safe_series(ta.atr(df["high"], df["low"], df["close"], length), df.index)
 
 
 def _adx(df, length=14):
-    return _pick(ta.adx(df["high"], df["low"], df["close"], length=length), "ADX_")
+    return safe_pick(
+        ta.adx(df["high"], df["low"], df["close"], length=length, tvmode=True),
+        "ADX_", df.index,
+    )
 
 
 def _macd_hist(close):
-    return _pick(ta.macd(close), "MACDh")
+    return safe_pick(ta.macd(close), "MACDh", close.index)
 
 
 def _bbands(close, length=20, std=2.0):
-    bb = ta.bbands(close, length=length, std=std)
-    return _pick(bb, "BBL"), _pick(bb, "BBU")
+    bb = ta.bbands(close, length=length, lower_std=std, upper_std=std, ddof=0)
+    return safe_pick(bb, "BBL", close.index), safe_pick(bb, "BBU", close.index)
+
+
+def _obv(df: pd.DataFrame) -> pd.Series:
+    return safe_series(ta.obv(df["close"], _vol_float(df)), df.index)
+
+
+def _cmf(df: pd.DataFrame, length: int = 20) -> pd.Series:
+    return safe_series(
+        ta.cmf(df["high"], df["low"], df["close"], _vol_float(df), length=length),
+        df.index,
+    )
+
+
+def _stoch_k(df: pd.DataFrame) -> pd.Series:
+    return safe_pick(ta.stoch(df["high"], df["low"], df["close"]), "STOCHk", df.index)
 
 
 def _vol_float(df):
@@ -53,8 +84,8 @@ def _vol_float(df):
 
 def _ttp(df, **_):
     c = df["close"]
-    e9, e21, e55 = ta.ema(c, 9), ta.ema(c, 21), ta.ema(c, 55)
-    rsi = ta.rsi(c, 14)
+    e9, e21, e55 = _ema(c, 9), _ema(c, 21), _ema(c, 55)
+    rsi = _rsi(c, 14)
     buy  = (e9 > e21) & (e21 > e55) & _cross_above(rsi, 50)
     sell = (e9 < e21) & (e21 < e55) & _cross_below(rsi, 50)
     return buy, sell
@@ -62,7 +93,7 @@ def _ttp(df, **_):
 
 def _tsf(df, **_):
     c = df["close"]
-    e20, e50 = ta.ema(c, 20), ta.ema(c, 50)
+    e20, e50 = _ema(c, 20), _ema(c, 50)
     adx, hist = _adx(df), _macd_hist(c)
     buy  = (e20 > e50) & (adx > 25) & _cross_above(hist, 0)
     sell = (e20 < e50) & (adx > 25) & _cross_below(hist, 0)
@@ -78,7 +109,7 @@ def _ksqz(df, **_):
 def _bbrsi(df, **_):
     c = df["close"]
     lower, upper = _bbands(c)
-    rsi = ta.rsi(c, 14)
+    rsi = _rsi(c, 14)
     vol = _vol_float(df)
     spike = vol > 1.5 * vol.rolling(20).mean()
     # Setup on the prior bar, confirmation when this bar closes back inside the band.
@@ -92,33 +123,32 @@ def _bbrsi(df, **_):
 def _osc(df, **_):
     c = df["close"]
     lower, upper = _bbands(c)
-    rsi = ta.rsi(c, 14)
-    mfi = ta.mfi(df["high"], df["low"], c, _vol_float(df), length=14)
+    rsi = _rsi(c, 14)
+    mfi = money_flow_index(df["high"], df["low"], c, _vol_float(df), length=14)
     return (rsi < 30) & (mfi < 20) & (c <= lower), (rsi > 70) & (mfi > 80) & (c >= upper)
 
 
 def _tmt(df, **_):
     c = df["close"]
-    s50, s100, s200 = ta.sma(c, 50), ta.sma(c, 100), ta.sma(c, 200)
-    hist, rsi = _macd_hist(c), ta.rsi(c, 14)
+    s50, s100, s200 = _sma(c, 50), _sma(c, 100), _sma(c, 200)
+    hist, rsi = _macd_hist(c), _rsi(c, 14)
     buy  = (s50 > s100) & (s100 > s200) & (hist > 0) & rsi.between(40, 65)
     sell = (s50 < s100) & (s100 < s200) & (hist < 0) & rsi.between(35, 60)
     return buy, sell
 
 
 def _wvs(df, **_):
-    c = df["close"]
-    obv = ta.obv(c, _vol_float(df))
-    obv_ema = ta.ema(obv, 21)
-    cmf = ta.cmf(df["high"], df["low"], c, _vol_float(df), length=20)
+    obv = _obv(df)
+    obv_ema = _ema(obv, 21)
+    cmf = _cmf(df, length=20)
     return (_cross_above(cmf, 0) & (obv > obv_ema)), (_cross_below(cmf, 0) & (obv < obv_ema))
 
 
 def _vrb(df, anchor="session", **_):
     vw = vwap_band(df, anchor=anchor)
     has_band = vw["VWAP_UPPER"] > vw["VWAP_LOWER"]
-    k = _pick(ta.stoch(df["high"], df["low"], df["close"]), "STOCHk")
-    atr = ta.atr(df["high"], df["low"], df["close"], 14)
+    k = _stoch_k(df)
+    atr = _atr(df, 14)
     calm = atr < atr.rolling(20).mean()
     buy  = has_band & (df["low"]  <= vw["VWAP_LOWER"]) & (k < 20) & calm
     sell = has_band & (df["high"] >= vw["VWAP_UPPER"]) & (k > 80) & calm
@@ -127,7 +157,7 @@ def _vrb(df, anchor="session", **_):
 
 def _mburst(df, **_):
     c = df["close"]
-    e9, e21 = ta.ema(c, 9), ta.ema(c, 21)
+    e9, e21 = _ema(c, 9), _ema(c, 21)
     sq = squeeze_momentum(df)["SQZ_VAL"]
     vol = _vol_float(df)
     active = vol > vol.rolling(20).mean()
@@ -139,8 +169,8 @@ def _mburst(df, **_):
 def _vcs(df, anchor="session", **_):
     c = df["close"]
     vwap = vwap_band(df, anchor=anchor)["VWAP"]
-    rsi7 = ta.rsi(c, 7)
-    atr = ta.atr(df["high"], df["low"], c, 14)
+    rsi7 = _rsi(c, 7)
+    atr = _atr(df, 14)
     calm = atr <= atr.rolling(20).mean()
     return (_cross_above(c, vwap) & (rsi7 > 50) & calm,
             _cross_below(c, vwap) & (rsi7 < 50) & calm)
@@ -151,7 +181,7 @@ def _vcs(df, anchor="session", **_):
 def _bmsb(df, **_):
     """Bull Market Support Band: SMA 20 + EMA 21 (the BTC cycle reference on 1W)."""
     c = df["close"]
-    s20, e21 = ta.sma(c, 20), ta.ema(c, 21)
+    s20, e21 = _sma(c, 20), _ema(c, 21)
     top, bottom = pd.concat([s20, e21], axis=1).max(axis=1), pd.concat([s20, e21], axis=1).min(axis=1)
     return _cross_above(c, top), _cross_below(c, bottom)
 
@@ -160,8 +190,8 @@ def _cpb(df, **_):
     """Trend pullback: in an EMA 21/55 trend, RSI dips past 40 (60) and reclaims it.
     Crypto trends ride RSI 70+, so fading extremes fails; buying dips in trend doesn't."""
     c = df["close"]
-    e21, e55 = ta.ema(c, 21), ta.ema(c, 55)
-    rsi = ta.rsi(c, 14)
+    e21, e55 = _ema(c, 21), _ema(c, 55)
+    rsi = _rsi(c, 14)
     return (e21 > e55) & _cross_above(rsi, 40), (e21 < e55) & _cross_below(rsi, 60)
 
 
@@ -171,7 +201,7 @@ def _uvb(df, anchor="utc", **_):
     c = df["close"]
     vw = vwap_band(df, anchor=anchor)
     adx = _adx(df)
-    atr = ta.atr(df["high"], df["low"], c, 14)
+    atr = _atr(df, 14)
     expanding = (adx > 20) & (atr > atr.rolling(20).mean())
     has_band = vw["VWAP_UPPER"] > vw["VWAP_LOWER"]
     return ((has_band & _cross_above(c, vw["VWAP_UPPER"]) & expanding),
@@ -218,7 +248,7 @@ def _divergence(price: pd.Series, osc: pd.Series, k: int, min_gap: int, max_gap:
 def _rdiv(df, k=3, min_gap=5, max_gap=60, **_):
     """Confirmed RSI divergence: lower price low + higher RSI low → BUY, mirror → SELL.
     Marked k bars after the swing, when the pivot is known, so it never repaints."""
-    rsi = ta.rsi(df["close"], 14)
+    rsi = _rsi(df["close"], 14)
     return (_divergence(df["low"],  rsi, k, min_gap, max_gap, lows=True,  osc_mid=50.0),
             _divergence(df["high"], rsi, k, min_gap, max_gap, lows=False, osc_mid=50.0))
 
@@ -226,9 +256,9 @@ def _rdiv(df, k=3, min_gap=5, max_gap=60, **_):
 def _divs(df, k=3, min_gap=5, max_gap=60, **_):
     """Confirmed 2-of-3 divergence across RSI(14), MACD histogram, and OBV."""
     c = df["close"]
-    rsi = ta.rsi(c, 14)
+    rsi = _rsi(c, 14)
     macd_h = _macd_hist(c)
-    obv = ta.obv(c, _vol_float(df))
+    obv = _obv(df)
 
     buy_votes = (
         _divergence(df["low"], rsi,    k, min_gap, max_gap, lows=True, osc_mid=50.0).astype(int)

@@ -13,6 +13,8 @@ import numpy as np
 import pandas as pd
 import pandas_ta as ta
 
+from indicators.helpers import safe_series
+
 
 def _median(s: pd.Series):
     return None if s.empty else round(float(s.median()), 2)
@@ -33,7 +35,10 @@ def score_markers(df: pd.DataFrame, buy: pd.Series, sell: pd.Series,
     move against the marker within the N bars, in ATR(14) at the marker.
     """
     c, h, l = df["close"], df["high"], df["low"]
-    atr = ta.atr(h, l, c, 14)
+    atr = safe_series(ta.atr(h, l, c, 14), df.index)
+    # Guard pandas-ta's float epsilon floor (~2.2e-16) on flat zero-range bars so MAE/MFE
+    # drop as NaN instead of blowing up to ~1e15.
+    atr = atr.where(atr > 1e-12)
     fwd = c.shift(-horizon)
     # Lowest low / highest high over bars t+1 … t+horizon.
     fwd_low  = l[::-1].rolling(horizon, min_periods=horizon).min()[::-1].shift(-1)
@@ -46,7 +51,7 @@ def score_markers(df: pd.DataFrame, buy: pd.Series, sell: pd.Series,
     def side(mask: pd.Series, sign: int) -> dict:
         mask = mask.fillna(False).astype(bool) & window
         scored = mask & complete
-        move = (fwd[scored] / c[scored] - 1) * 100 * sign
+        move = (fwd[scored] / c[scored].replace(0.0, np.nan) - 1) * 100 * sign
         adverse = ((c - fwd_low) if sign > 0 else (fwd_high - c)).clip(lower=0.0)
         favorable = ((fwd_high - c) if sign > 0 else (c - fwd_low)).clip(lower=0.0)
         mae = (adverse[scored] / atr[scored]).replace([np.inf, -np.inf], np.nan).dropna()

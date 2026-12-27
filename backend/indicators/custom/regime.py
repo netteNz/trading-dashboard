@@ -2,6 +2,8 @@ import numpy as np
 import pandas as pd
 import pandas_ta as ta
 
+from indicators.helpers import safe_pick, safe_series
+
 # Histogram colour per regime value (string keys: they travel through JSON).
 REGIME_COLORS = {
     "1":  "#3fb950",   # trend up
@@ -26,10 +28,11 @@ def market_regime(df: pd.DataFrame, adx_len: int = 14, rsi_len: int = 14,
     expected to be volatile. Every input is trailing, so nothing looks ahead.
     """
     close = df["close"]
-    adx_df = ta.adx(df["high"], df["low"], close, length=adx_len)
-    adx = adx_df[[c for c in adx_df.columns if c.startswith("ADX_")][0]]
-    rsi = ta.rsi(close, length=rsi_len)
-    atr_pct = ta.atr(df["high"], df["low"], close, length=atr_len) / close * 100
+    adx_df = ta.adx(df["high"], df["low"], close, length=adx_len, tvmode=True)
+    adx = safe_pick(adx_df, "ADX_", df.index)
+    rsi = safe_series(ta.rsi(close, length=rsi_len), df.index)
+    atr = safe_series(ta.atr(df["high"], df["low"], close, length=atr_len), df.index)
+    atr_pct = atr / close.replace(0.0, np.nan) * 100
     hi_vol_line = atr_pct.rolling(vol_window).quantile(vol_pct)
 
     regime = np.select(

@@ -149,3 +149,22 @@ def test_chart_custom_horizon_and_bad_horizon(long_client):
     bad = client.get("/api/chart/SPY?limit=200&preset=ttp&horizon=abc")
     assert bad.status_code == 400
     assert "horizon" in bad.get_json()["error"]
+
+
+def test_score_markers_handles_short_df_and_flat_atr():
+    short = _frame([100.0 + i for i in range(8)])
+    s_short = score_markers(short, _mask(short, 1), _mask(short), horizon=3)
+    assert s_short["buy"]["n"] == 1
+    assert s_short["buy"]["median_mae_atr"] is None
+    assert s_short["buy"]["median_mfe_atr"] is None
+
+    # Exact zero-range flat bars for 30 bars (pandas-ta ATR returns ~2.2e-16 epsilon floor).
+    idx = pd.date_range("2025-01-02", periods=35, freq="B", tz="UTC")
+    close = np.array([100.0] * 30 + [101.0, 102.0, 103.0, 104.0, 105.0])
+    flat = pd.DataFrame({
+        "open": close, "high": close, "low": close, "close": close, "volume": 1000.0,
+    }, index=idx)
+    s_flat = score_markers(flat, _mask(flat, 28), _mask(flat), horizon=5)
+    assert s_flat["buy"]["n"] == 1
+    assert s_flat["buy"]["median_mae_atr"] is None
+    assert s_flat["buy"]["median_mfe_atr"] is None

@@ -29,6 +29,9 @@ def triple_ma(
             TMA_BUY   — close price on buy-signal bar, NaN elsewhere
             TMA_SELL  — close price on sell-signal bar, NaN elsewhere
     """
+    if not (fast < mid < slow):
+        raise ValueError(f"triple_ma requires fast < mid < slow, got ({fast}, {mid}, {slow})")
+
     close = df["close"]
 
     sma_fast = close.rolling(fast,  min_periods=fast).mean()
@@ -58,7 +61,8 @@ def triple_ma(
     result[f"TMA_{fast}"]  = sma_fast
     result[f"TMA_{mid}"]   = sma_mid
     result[f"TMA_{slow}"]  = sma_slow
-    result["TMA_ALIGN"]    = pd.Series(align, index=df.index, dtype="Int64").where(sma_slow.notna())
+    warm = sma_fast.notna() & sma_mid.notna() & sma_slow.notna()
+    result["TMA_ALIGN"]    = pd.Series(align, index=df.index, dtype="Int64").where(warm)
     result["TMA_BUY"]      = np.where(buy_signal,  close, np.nan)
     result["TMA_SELL"]     = np.where(sell_signal, close, np.nan)
     return result

@@ -44,9 +44,9 @@ def squeeze_momentum(df: pd.DataFrame, bb_period: int = 20, kc_period: int = 20,
     high  = df["high"]
     low   = df["low"]
 
-    # Bollinger Bands (ddof=1 matches ta.bbands in pandas-ta 0.4.x)
+    # Bollinger Bands (ddof=0 matches engine.add_bbands / TradingView population std)
     bb_mid   = close.rolling(bb_period).mean()
-    bb_std   = close.rolling(bb_period).std(ddof=1)
+    bb_std   = close.rolling(bb_period).std(ddof=0)
     bb_upper = bb_mid + bb_mult * bb_std
     bb_lower = bb_mid - bb_mult * bb_std
 

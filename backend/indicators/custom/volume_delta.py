@@ -14,13 +14,14 @@ def volume_delta(df: pd.DataFrame, cum_period: int = 20) -> pd.DataFrame:
         VDELTA     — signed volume delta proxy in [-volume, +volume]
         VDELTA_CUM — rolling cumulative delta over `cum_period` bars
     """
+    vol = df["volume"].astype(float).clip(lower=0.0)
+    valid = df["high"].notna() & df["low"].notna() & df["close"].notna() & vol.notna()
     spread = (df["high"] - df["low"]).astype(float)
-    ratio = (
-        ((df["close"] - df["low"]) - (df["high"] - df["close"]))
-        / spread.replace(0.0, np.nan)
-    ).fillna(0.0).clip(-1.0, 1.0)
+    raw_ratio = ((df["close"] - df["low"]) - (df["high"] - df["close"])) / spread.replace(0.0, np.nan)
+    # Zero-range valid doji bars yield 0.0; missing OHLCV bars stay NaN.
+    ratio = raw_ratio.where(spread != 0.0, 0.0).clip(-1.0, 1.0).where(valid)
 
-    vdelta = df["volume"].astype(float) * ratio
+    vdelta = vol * ratio
     vdelta_cum = vdelta.rolling(cum_period, min_periods=cum_period).sum()
 
     result = pd.DataFrame(index=df.index)

@@ -145,6 +145,13 @@ Indicator meta shape drives frontend rendering:
     "color":     "#hex",
     "label":     "Display Name",
     "lineStyle": "dashed"|"dotted",   # optional
+    "lineWidth": 1,                   # optional, default 1.5 on pane 0
+    "lastValueVisible": False,        # optional, default True on pane 0
+    "fillTo":    "LOWER_KEY",         # optional, pane 0: shade polygon to target series
+    "fillColor": "rgba(...)",         # optional, CSS fill colour paired with fillTo
+    "group":     "BB",                # optional, cluster series in crosshair legend
+    "groupLabel": "BB(20,2)",         # optional, group header + primary right-axis tag
+    "shortLabel": "U",                # optional, compact member label inside group
     "levels":    [{"value": 70, "color": "#hex"}],  # optional reference lines
     "colorMap":  {"1": "#hex", "-1": "#hex"},       # optional, histogram: colour per bar value
     "colorMode": "momentum4"|"sign"|"candle",       # optional, dynamic histogram colours

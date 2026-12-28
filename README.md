@@ -72,6 +72,9 @@ docker compose up --build
 
 # Backend tests
 cd backend && pip install -r requirements-dev.txt && python -m pytest tests -q
+
+# Frontend unit tests (Node 22 built-in test runner, zero extra deps)
+cd frontend && npm test
 ```
 
 All `/api/*` routes (except `/api/health`) and the Socket.IO connection require sign-in: GitHub OAuth →
@@ -114,6 +117,7 @@ LAN Browser (http://<pi-ip>:8000)
 ```
 
 - **Stateless:** Bar cache lives in RAM (rebuilds on start). Logs rotate via Docker `json-file` (`10m × 3`).
+- **Optional RL / Carry Book signals:** mount pre-exported JSON read-only (`volumes: ["./signals:/data/signals:ro"]`) and set `RL_SIGNALS_DIR=/data/signals`. `_rl_cache` auto-invalidates on `st_mtime`, so syncing updated JSON files needs no container restart.
 - **Reboot behavior:** `restart: unless-stopped` auto-starts the container on boot **unless** you explicitly ran `stop` or `down`.
 - **One-stream rule:** While running with `ENABLE_STREAM=1`, keep `ENABLE_STREAM=0` on any other dev/local instance using the same Alpaca keys (Alpaca allows one live stream per key).
 
@@ -144,6 +148,9 @@ docker compose -f docker-compose.lan.yml up -d
 # Rebuild after updating source
 docker compose -f docker-compose.lan.yml up -d --build
 
+# Pull & deploy latest multi-arch GHCR image (auto-built on push to main)
+docker compose -f docker-compose.lan.yml pull && docker compose -f docker-compose.lan.yml up -d
+
 # Tear down container & network (keeps source, compose file, and .env)
 docker compose -f docker-compose.lan.yml down
 ```
@@ -169,13 +176,14 @@ docker compose -f docker-compose.lan.yml down
 |--------|--------------------------|---------------------------------------------------------------------------|--------------------------------|
 | GET    | `/api/health`            | — (public)                                                              | `{ status, provider, stream: { stocks, crypto } }` |
 | GET    | `/api/markets`           | —                                                                       | `{ stocks, crypto }` market metadata & watchlists |
-| GET    | `/api/chart/:symbol`     | `tf` (default `1Day`), `limit` (default `500`, max `5000`), `horizon` (default `10`, `1..100`), `preset`, `indicators` | `{ candles[], indicators[], stats{}, warnings[] }` |
+| GET    | `/api/chart/:symbol`     | `tf` (default `1Day`), `limit` (default `500`, max `5000`), `horizon` (default `10`, `1..100`), `cost_bps` (default `10.0`, `0..100`), `preset`, `indicators` | `{ candles[], indicators[], stats{}, warnings[] }` |
 | GET    | `/api/presets`           | —                                                                       | `{ name, label, desc, kind, tf, markets[], indicators[] }[]` |
 | GET    | `/api/presets/:name`     | —                                                                       | indicator list, or 404         |
 | GET    | `/api/indicators`        | —                                                                       | `{ standard[], custom[], params{} }` |
 | GET    | `/api/quotes`            | `symbols` (comma-separated, max 25) or `market`                         | `{ quotes: { SYM: { price, prevClose, changePct } } }` (60s TTL cache) |
 | GET    | `/api/search?q=`         | `q`                                                                     | `{ symbol, name, exchange }[]` |
-| GET    | `/api/signals/:symbol`   | —                                                                       | RL ensemble signals JSON, or 404 |
+| GET    | `/api/signals/:symbol`   | —                                                                       | RL ensemble / v2 Carry Book signals JSON, or 404 |
+| GET    | `/api/rankings`          | `exp` (optional, regex-validated)                                       | Cross-sectional v2 Carry Book rankings JSON, or 404 |
 | GET    | `/metrics`               | — (Bearer `METRICS_TOKEN`, open if `AUTH_DISABLED=1`, else JSON `404`)  | Prometheus text exposition     |
 
 `tf` values: `1Min` `5Min` `15Min` `30Min` `1Hour` `1Day` `1Week`
@@ -186,10 +194,10 @@ docker compose -f docker-compose.lan.yml down
 
 ### Shortcuts & UI Controls
 
-- **Keyboard:** `/` or `Ctrl+K` focus symbol search (`↑`/`↓`/`Enter`/`Esc` navigate results) · `1`–`7` switch timeframe (`1m`…`1W`) · `L` toggle Log/Linear price scale · `S` toggle BUY/SELL signal markers.
-- **Chart controls:** `Lin / Log / %` price scale modes, `Reset` zoom, resizable/hideable sub-panes, zero-re-render crosshair legend (OHLCV + overlays + readable `valueMap` labels for Regime/TMA/Squeeze).
-- **Sidebar & Scorecard:** editable per-market watchlist (`+`, hover `✕`, `↺` reset), inline indicator add/edit hydrated from `/api/indicators`, top-right Scorecard with `MFE`/`MAE` (in ATR) and `5 / 10 / 20` bar horizon selector.
-- **Persistence (`localStorage`):** `symbol`, `timeframe`, per-market `indicators`, per-market `watchlist`, `priceScale`, `scorecardHorizon`, `showSignals`, `paneLayout`, and Scorecard collapse state.
+- **Keyboard:** `/` or `Ctrl+K` focus symbol search (`↑`/`↓`/`Enter`/`Esc` navigate results) · `1`–`7` switch timeframe (`1m`…`1W`) · `L` toggle Log/Linear price scale · `H` toggle horizontal S/R draw mode (`Shift+Click` anytime, `Esc` cancel) · `S` toggle BUY/SELL signal markers.
+- **Chart controls:** `Candles / Hollow / Heikin-Ashi / Line` chart types, persistent horizontal S/R price lines, `Lin / Log / %` price scale modes, `Reset` zoom, BB/VWAP/KC canvas channel fills with grouped legends, synced sub-pane crosshairs, zero-rebuild marker updates, resizable/hideable sub-panes, zero-re-render crosshair legend (OHLCV + overlays + readable `valueMap` labels for Regime/TMA/Squeeze), and non-blocking `Updating…` pill on cached refetches.
+- **Sidebar & Scorecard:** editable per-market watchlist (`+`, hover `✕`, `↺` reset), inline indicator add/edit hydrated from `/api/indicators` (with `bbp` BB %B on pane 14, `bbw` BB Bandwidth on pane 15, and combo/squeeze param pass-through when editing bands), top-right Scorecard with `MFE`/`MAE` (in ATR), cost-adjusted `Expectancy` & `PF`, `5 / 10 / 20` bar horizon selector, and `bps: 0 / 10 / 25` toggle.
+- **Persistence (`localStorage`):** `symbol`, `timeframe`, per-market `indicators`, per-market `watchlist`, `priceScale`, `chartType`, `levels.<symbol>`, `scorecardHorizon`, `scorecardCostBps`, `showSignals`, `paneLayout`, and Scorecard collapse state.
 
 ### Socket.IO events
 
@@ -205,7 +213,7 @@ docker compose -f docker-compose.lan.yml down
 
 Candle object shape: `{ time: unix_seconds, open, high, low, close, volume, ...indicator_keys }`
 
-Indicator meta shape: `{ key, type: "line"|"histogram"|"scatter"|"squeezeDots", pane: int, color: hex, label, lineStyle?, levels?, colorMap?, colorMode?, valueMap? }`
+Indicator meta shape: `{ key, type: "line"|"histogram"|"scatter"|"squeezeDots", pane: int, color: hex, label, lineStyle?, lineWidth?, lastValueVisible?, fillTo?, fillColor?, group?, groupLabel?, shortLabel?, levels?, colorMap?, colorMode?, valueMap? }`
 
 ---
 
@@ -257,13 +265,16 @@ Then expose in `frontend/src/components/IndicatorPanel.jsx` by adding `{ fn: "<s
 
 ```
 GET /api/chart/:symbol
-  → DataSource.get_bars(limit + WARMUP_BARS)  # yfinance or Alpaca REST (in-memory bar cache)
+  → DataSource.get_bars(limit + WARMUP_BARS)  # yfinance or Alpaca REST (single-flight TTL bar cache)
   → IndicatorEngine(df)                       # loads OHLCV
       .add_*()                                # mutates self.df + appends to _indicator_meta
   → engine.signal_stats(horizon, last=limit)  # combo scorecard before trimming
-  → engine.tail(limit).serialize()            # { candles[], indicators[], stats{}, warnings[] }
-  → useChartData()                            # React fetch hook
+  → engine.tail(limit).serialize()            # { candles[], indicators[], stats{}, warnings[] } (stdlib gzip >= 1 KB)
+  → useChartData()                            # React fetch hook (non-blocking refetch pill)
   → TradingChart.jsx                          # pane 0 = main chart, pane 1+ = sub-charts
+
+GET /api/signals/:symbol · GET /api/rankings
+  → bounded TTL + mtime cache (_rl_cache)     # 5-min hit TTL, 60-s miss TTL, max 64 entries
 
 Live tick:
   Alpaca WS → ws/stream.py → socketio.emit("tick") → useWebSocket() → TradingChart update

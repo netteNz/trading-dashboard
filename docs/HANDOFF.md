@@ -99,10 +99,39 @@ user PATH). `docker build -t tradeview:local . && docker run -d --name tradeview
 - `83f6e69`: native Prometheus `/metrics` (`backend/metrics.py`, `prometheus-client==0.21.1`) with fail-closed `METRICS_TOKEN`/`AUTH_DISABLED` gating, hooks in `ws/stream.py`, `data/source.py`, and `app.py`, and Grafana dashboard expanded to 24 panels.
 - `6864e2d`: UX polish (`A1–A8`: Scorecard repositioned top-right, live 1s clock + close/`%` fallback, `localStorage` persistence for `timeframe`/per-market `indicators`/per-market `watchlist`/`priceScale`/`horizon`, inline param add/edit hydrated from `/api/indicators`, `Lin/Log/%` scale + `Reset` zoom, global hotkeys + search arrow nav, muted RL `N/A` pill), indicator upgrades (`B1–B5`: zero-line `squeezeDots`, `momentum4`/`sign`/`candle` dynamic histograms, `TMA_ALIGN` warm-up mask + Scorecard registration, `valueMap` labels, Stoch `80/20` & RSI `50` levels, `_divergence` flat-tie fix, symmetric `_vcs` ATR filter, Scorecard `MFE` + `5/10/20` horizon), and new catalog additions `divs` (2-of-3 confirmed RSI/MACD/OBV divergence) + `vdelta` (Volume Delta Proxy, `pane: 13`).
 
+## Session log — 2026-12-27 (Phases 0–4, PR #2 merged into `main` at `3ca4945`)
+
+| Commit | Phase | What |
+|---|---|---|
+| `fcc9571`, `e7cd326` | Phase 0 | BB visual polish (`BandFillPrimitive`, grouped legends, `ErrorBoundary`) + indicator audit (`helpers.py`, `lower_std`/`upper_std` + `ddof=0`, canonical MFI, ADX `tvmode=True`, short-frame `None` safety, flat-bar ATR guard, `macd`/`triple_ma` validation, rolling VWAP & `volume_delta` hygiene) |
+| `5ba8393` | Phase 1 | VWAP/KC band fills, abort-race fix + `Updating…` refetch pill, zero-rebuild markers, synced sub-pane crosshairs, scorecard legend clearance, live bar-rollover refetch |
+| `ff835ba` | Phase 2 | Single-flight bar cache (`_inflight` coalescing), stdlib `gzip` compression middleware, bounded RL TTL+`mtime` cache (`_rl_cache`), algorithmic NYSE holiday calendar (`marketHours.js`) |
+| `d0a65b3` | Phase 3 | `bbp` (BB %B, pane 14) & `bbw` (BB Bandwidth, pane 15), cost-adjusted `expectancy_pct` / `profit_factor` (`cost_bps`), two-pass combo & squeeze param sync |
+| `1c10cb4` | Phase 4 | Chart types (`Candles / Hollow / Heikin-Ashi / Line`), persistent S/R price lines (`H` / `Shift+Click`), Node 22 zero-dep frontend unit tests (`npm test`) |
+| `3ca4945` | Merge | PR #2 (`feature/frontend-tests-and-tools` → `main`) merged; remote head branch deleted |
+
+Deployment & verification:
+- GHCR multi-arch builds (`linux/amd64,linux/arm64`) green on `1c10cb4` and `main` (`3ca4945`).
+- Pi compose switched to `image: ghcr.io/nettenz/trading-dashboard:latest` and verified healthy (`/api/health` OK, `"bbp"` and `"bbw"` live in `/api/indicators`).
+- Tests: `135` backend pytest passing, `12` frontend Node unit tests passing, Vite production build clean.
+
+## Session log — 2026-12-28 (Carry Book v2, 3-State Markers & Pi UI Polish, PR #3 merged into `main` at `1f940fb`)
+
+| Commit | Scope | What |
+|---|---|---|
+| `cf14a6e` | `feature/carry-v3-book` | Backend `GET /api/rankings` with shared `_signal_candidate_dirs` (strictly scoped when `RL_SIGNALS_DIR` is set), `backend/tests/conftest.py` (`ENABLE_STREAM=0`), 3-state `rlTradeMarkers` (`Long`/`Short`/`Hedge`/`Exit`, v1-compatible), `useRankings.js`, `RLAgentMetrics.jsx` Carry Book `<aside>` (`RESEARCH ONLY`, clickable BTC Hedge / Longs / Shorts, `Show 1D Markers`), `muted: "#8b949e"` contrast token, single-row toolbar fit |
+| `1f940fb` | Merge | PR #3 (`feature/carry-v3-book` → `main`) squash-merged |
+
+Deployment & verification:
+- Tests: `140` backend pytest passing, `13` frontend Node unit tests passing, Vite production build clean.
+- GHCR multi-arch build (`linux/amd64,linux/arm64`, run `52227524948`) green; image deployed on Pi (`healthy`).
+- `43` live v2 signal JSONs mounted read-only at `/data/signals` with `RL_SIGNALS_DIR=/data/signals` (`_rl_cache` invalidates on `st_mtime`).
+- Browser-verified live on `<pi-ip>:8000` (Carry Book on `ANT` and `ATOM-USD`, `1D` markers rendered, single-row toolbar, legible `text-muted`, zero console errors).
+
 ## Open ideas (not scheduled)
 
 - Markers are rule onsets, not backtested edges. Partly answered (2026-10-08): the in-sample scorecard
-  (`signal_stats.py`, hit rate vs baseline, median move, drawdown in ATR over 10 bars). A proper
-  walk-forward backtest with costs is still open.
+  (`signal_stats.py`, hit rate vs baseline, median move, drawdown in ATR over 10 bars, plus cost-adjusted
+  expectancy and profit factor). A proper walk-forward backtest with costs is still open.
 - A "collapse all sub-panes" control, if per-pane eyes turn out to be too fiddly.
-- Exchange holiday calendar for the MARKET CLOSED badge.
+- Optional compact `1D` marker labels (e.g. `+3.9%` / `-12.3%`) in `frontend/src/lib/bars.js` to reduce crowding near the right price axis, and scheduled daily Carry Book sync to Pi.

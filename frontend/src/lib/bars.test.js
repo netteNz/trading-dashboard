@@ -43,6 +43,23 @@ describe("rlTradeMarkers", () => {
     assert.equal(markers[1].time, 500_000);
     assert.equal(markers[1].text, "RL buy 65%");
   });
+
+  it("renders v2 3-state long, short, hedge, and neutral exit transitions", () => {
+    const signals = [
+      { date: 100_000, action: 1,  target_weight: 0.104,  confidence: 0.9 },
+      { date: 200_000, action: -1, target_weight: -0.123, confidence: 0.1 },
+      { date: 300_000, action: 0,  target_weight: 0.0,    confidence: 0.5 },
+      { date: 400_000, action: 1,  target_weight: 0.017,  confidence: 0.65, reason: "beta_hedge_overlay" },
+      { date: 500_000, action: 0,  target_weight: 0.0,    confidence: 0.5 },
+    ];
+    const markers = rlTradeMarkers(signals, 100_000, 500_000);
+    assert.equal(markers.length, 5);
+    assert.deepEqual(markers[0], { time: 100_000, position: "belowBar", color: "#3fb950", shape: "arrowUp",   text: "Long +10.4%" });
+    assert.deepEqual(markers[1], { time: 200_000, position: "aboveBar", color: "#f85149", shape: "arrowDown", text: "Short -12.3%" });
+    assert.deepEqual(markers[2], { time: 300_000, position: "belowBar", color: "#8b949e", shape: "circle",    text: "Exit" });
+    assert.deepEqual(markers[3], { time: 400_000, position: "belowBar", color: "#3fb950", shape: "arrowUp",   text: "Hedge +1.7%" });
+    assert.deepEqual(markers[4], { time: 500_000, position: "aboveBar", color: "#8b949e", shape: "circle",    text: "Exit" });
+  });
 });
 
 describe("heikinAshi", () => {

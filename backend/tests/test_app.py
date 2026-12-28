@@ -295,3 +295,75 @@ def test_combo_signals_and_sqz_inherit_edited_indicator_params():
     )
     pd.testing.assert_series_equal(eng.df["SIG_BBRSI_BUY"], expected_sig["SIG_BBRSI_BUY"], check_names=False)
     pd.testing.assert_series_equal(eng.df["SIG_BBRSI_SELL"], expected_sig["SIG_BBRSI_SELL"], check_names=False)
+
+
+# ── /api/rankings ─────────────────────────────────────────────────────────────
+
+def test_rankings_endpoint_default_and_fallback(client, monkeypatch, tmp_path):
+    app_module._rl_cache.clear()
+    monkeypatch.setenv("RL_SIGNALS_DIR", str(tmp_path))
+
+    # Empty dir -> 404 without leaking candidate paths.
+    r404 = client.get("/api/rankings")
+    assert r404.status_code == 404
+    assert "checked_paths" not in r404.get_json()
+
+    # Fallback to rankings_crypto_carry_v3.json when rankings_latest.json is absent.
+    app_module._rl_cache.clear()
+    (tmp_path / "rankings_crypto_carry_v3.json").write_text(
+        json.dumps({"exp_id": "crypto_carry_v3", "rankings": []}),
+        encoding="utf-8",
+    )
+    rv3 = client.get("/api/rankings")
+    assert rv3.status_code == 200
+    assert rv3.get_json()["exp_id"] == "crypto_carry_v3"
+
+    # rankings_latest.json takes priority once written.
+    app_module._rl_cache.clear()
+    (tmp_path / "rankings_latest.json").write_text(
+        json.dumps({"exp_id": "hyperliquid_carry_live", "rankings": [{"symbol": "BTC-USD"}]}),
+        encoding="utf-8",
+    )
+    rlatest = client.get("/api/rankings")
+    assert rlatest.status_code == 200
+    assert rlatest.get_json()["exp_id"] == "hyperliquid_carry_live"
+
+
+@pytest.mark.parametrize("bad_exp", ["../secret", "bad id!", "a" * 65])
+def test_rankings_endpoint_rejects_invalid_exp_id(client, bad_exp):
+    res = client.get("/api/rankings", query_string={"exp_id": bad_exp})
+    assert res.status_code == 400
+
+
+def test_rankings_endpoint_exp_id_and_mtime_cache(client, monkeypatch, tmp_path):
+    import os
+
+    app_module._rl_cache.clear()
+    monkeypatch.setenv("RL_SIGNALS_DIR", str(tmp_path))
+    rank_file = tmp_path / "rankings_hyperliquid_carry_live.json"
+    rank_file.write_text(json.dumps({"exp_id": "hyperliquid_carry_live", "version": 1}), encoding="utf-8")
+
+    loads = 0
+    real_load = app_module._json.load
+
+    def counted_load(fh):
+        nonlocal loads
+        loads += 1
+        return real_load(fh)
+
+    monkeypatch.setattr(app_module._json, "load", counted_load)
+
+    r1 = client.get("/api/rankings?exp_id=hyperliquid_carry_live")
+    r2 = client.get("/api/rankings?exp_id=hyperliquid_carry_live")
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert r1.get_json()["version"] == 1
+    assert loads == 1
+
+    rank_file.write_text(json.dumps({"exp_id": "hyperliquid_carry_live", "version": 2}), encoding="utf-8")
+    st = os.stat(rank_file)
+    os.utime(rank_file, (st.st_atime, st.st_mtime + 5))
+
+    r3 = client.get("/api/rankings?exp_id=hyperliquid_carry_live")
+    assert r3.status_code == 200
+    assert r3.get_json()["version"] == 2
+    assert loads == 2

@@ -70,14 +70,46 @@ export function rlTradeMarkers(signals, firstTime, lastTime) {
   let prev = 0;
   for (const s of sorted) {
     if (s.action !== prev && s.date >= firstTime - slack && s.date <= lastTime + slack) {
-      const entry = s.action === 1;
-      markers.push({
-        time:     s.date,
-        position: entry ? "belowBar" : "aboveBar",
-        color:    entry ? "#3fb950" : "#f85149",
-        shape:    entry ? "arrowUp" : "arrowDown",
-        text:     entry ? `RL buy ${Math.round((s.confidence ?? 0) * 100)}%` : "RL exit",
-      });
+      const hasWeight = typeof s.target_weight === "number" && Number.isFinite(s.target_weight);
+      const wPct = hasWeight ? `${s.target_weight >= 0 ? "+" : ""}${(s.target_weight * 100).toFixed(1)}%` : "";
+      const isHedge = s.reason === "beta_hedge_overlay";
+      if (s.action === 1) {
+        markers.push({
+          time:     s.date,
+          position: "belowBar",
+          color:    "#3fb950",
+          shape:    "arrowUp",
+          text:     hasWeight
+            ? `${isHedge ? "Hedge" : "Long"} ${wPct}`
+            : `RL buy ${Math.round((s.confidence ?? 0) * 100)}%`,
+        });
+      } else if (s.action === -1) {
+        markers.push({
+          time:     s.date,
+          position: "aboveBar",
+          color:    "#f85149",
+          shape:    "arrowDown",
+          text:     hasWeight
+            ? `${isHedge ? "Hedge" : "Short"} ${wPct}`
+            : `RL short ${Math.round((1 - (s.confidence ?? 0.5)) * 100)}%`,
+        });
+      } else if (hasWeight || prev === -1) {
+        markers.push({
+          time:     s.date,
+          position: prev > 0 ? "aboveBar" : "belowBar",
+          color:    "#8b949e",
+          shape:    "circle",
+          text:     "Exit",
+        });
+      } else {
+        markers.push({
+          time:     s.date,
+          position: "aboveBar",
+          color:    "#f85149",
+          shape:    "arrowDown",
+          text:     "RL exit",
+        });
+      }
     }
     prev = s.action;
   }

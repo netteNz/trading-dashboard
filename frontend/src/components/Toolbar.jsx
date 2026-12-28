@@ -51,7 +51,7 @@ export default function Toolbar({
     : (price != null && prevClose != null ? price >= prevClose : null);
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2 bg-surface-1 border-b border-surface-2 select-none">
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-1.5 bg-surface-1 border-b border-surface-2 select-none">
       {/* Symbol + live badge + fallback close/% */}
       <div className="flex items-center gap-2">
         <span className="text-sm font-mono font-bold text-white tracking-wide">{symbol}</span>
@@ -80,10 +80,10 @@ export default function Toolbar({
             key={tf.value}
             onClick={() => onTimeframeChange(tf.value)}
             title={`${tf.label} (${i + 1})`}
-            className={`px-2 py-0.5 text-[11px] font-mono rounded transition-colors ${
+            className={`px-1.5 py-0.5 text-[11px] font-mono rounded transition-colors ${
               timeframe === tf.value
                 ? "bg-accent-cyan text-surface-0 font-bold"
-                : "text-surface-4 hover:text-accent-cyan hover:bg-surface-2"
+                : "text-muted hover:text-accent-cyan hover:bg-surface-2"
             }`}
           >
             {tf.label}
@@ -103,7 +103,7 @@ export default function Toolbar({
             className={`px-1.5 py-0.5 text-[11px] font-mono rounded transition-colors ${
               priceScaleMode === m.value
                 ? "bg-surface-3 text-white border border-surface-4"
-                : "text-surface-4 hover:text-white hover:bg-surface-2"
+                : "text-muted hover:text-white hover:bg-surface-2"
             }`}
           >
             {m.label}
@@ -112,7 +112,7 @@ export default function Toolbar({
         <button
           onClick={onResetZoom}
           title="Reset chart zoom"
-          className="ml-1 px-1.5 py-0.5 text-[11px] font-mono rounded text-surface-4 hover:text-accent-cyan hover:bg-surface-2 transition-colors"
+          className="ml-1 px-1.5 py-0.5 text-[11px] font-mono rounded text-muted hover:text-accent-cyan hover:bg-surface-2 transition-colors"
         >
           Reset
         </button>
@@ -121,7 +121,7 @@ export default function Toolbar({
             value={chartType}
             onChange={e => onChartTypeChange(e.target.value)}
             title="Chart type"
-            className="ml-1.5 text-[11px] font-mono rounded px-1 py-0.5 outline-none border bg-surface-1 text-surface-4 border-surface-3 hover:text-white transition-colors"
+            className="ml-1 max-w-[98px] text-[11px] font-mono rounded px-1 py-0.5 outline-none border bg-surface-1 text-muted border-surface-3 hover:text-white transition-colors"
           >
             {CHART_TYPES.map(t => (
               <option key={t.value} value={t.value}>{t.label}</option>
@@ -135,7 +135,7 @@ export default function Toolbar({
             className={`ml-1 px-1.5 py-0.5 text-[11px] font-mono rounded border transition-colors ${
               drawLevelMode
                 ? "bg-accent-yellow/15 border-accent-yellow text-accent-yellow font-bold"
-                : "border-transparent text-surface-4 hover:text-accent-yellow hover:bg-surface-2"
+                : "border-transparent text-muted hover:text-accent-yellow hover:bg-surface-2"
             }`}
           >
             S/R
@@ -159,7 +159,7 @@ export default function Toolbar({
             <button
               onClick={onClearLevels}
               title="Clear all S/R levels"
-              className="px-1 py-0.5 text-[10px] font-mono text-surface-4 hover:text-accent-red"
+              className="px-1 py-0.5 text-[10px] font-mono text-muted hover:text-accent-red"
             >
               Clear
             </button>
@@ -171,16 +171,16 @@ export default function Toolbar({
 
       {/* Preset selector */}
       <div className="flex items-center gap-1">
-        <span className="text-[10px] text-surface-4 uppercase tracking-widest mr-1">Preset</span>
+        <span className="hidden 2xl:inline text-[10px] text-muted uppercase tracking-wider mr-0.5">Preset</span>
         {core.map(p => (
           <button
             key={p.name}
             onClick={() => onPresetChange(p.name)}
             title={p.desc}
-            className={`px-2 py-0.5 text-[11px] font-mono rounded transition-colors ${
+            className={`px-1.5 py-0.5 text-[11px] font-mono rounded transition-colors ${
               activePreset === p.name
                 ? "bg-surface-3 text-white border border-surface-4"
-                : "text-surface-4 hover:text-white hover:bg-surface-2"
+                : "text-muted hover:text-white hover:bg-surface-2"
             }`}
           >
             {p.name}
@@ -191,10 +191,10 @@ export default function Toolbar({
             value={activeCombo?.name ?? ""}
             onChange={e => e.target.value && onPresetChange(e.target.value)}
             title={activeCombo?.desc ?? "Load a combo preset"}
-            className={`ml-1 text-[11px] font-mono rounded px-1 py-0.5 outline-none border transition-colors ${
+            className={`ml-0.5 max-w-[156px] truncate text-[11px] font-mono rounded px-1 py-0.5 outline-none border transition-colors ${
               activeCombo
                 ? "bg-surface-3 text-white border-surface-4"
-                : "bg-surface-1 text-surface-4 border-surface-3 hover:text-white"
+                : "bg-surface-1 text-muted border-surface-3 hover:text-white"
             }`}
           >
             <option value="">combos…</option>
@@ -219,17 +219,17 @@ export default function Toolbar({
       <button
         onClick={() => onToggleSignals(!showSignals)}
         title="Show or hide BUY/SELL signal markers (S)"
-        className={`px-2 py-1 text-[11px] font-mono font-bold rounded border transition-colors ${
+        className={`px-2 py-0.5 text-[11px] font-mono font-bold rounded border transition-colors ${
           showSignals
             ? "bg-accent-green/10 border-accent-green text-accent-green"
-            : "bg-surface-3 border-surface-4 text-surface-4 hover:text-white"
+            : "bg-surface-3 border-surface-4 text-muted hover:text-white"
         }`}
       >
         SIGNALS {showSignals ? "ON" : "OFF"}
       </button>
 
-      <div className="ml-auto flex items-center gap-2">
-        <span className="text-[10px] font-mono text-surface-4">
+      <div className="ml-auto flex items-center shrink-0 tabular-nums">
+        <span className="text-[10px] font-mono text-muted">
           {now.toLocaleTimeString("en-US", { hour12: false })}
         </span>
       </div>

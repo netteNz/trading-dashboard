@@ -12,7 +12,7 @@ export default function MarketToggle({ market, markets, onChange }) {
           className={`text-[10px] font-mono uppercase tracking-wider px-2 py-1 transition-colors ${
             m === market
               ? "bg-surface-3 text-accent-cyan"
-              : "text-surface-4 hover:text-white"
+              : "text-muted hover:text-white"
           }`}
         >
           {markets[m]?.label ?? m}

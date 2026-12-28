@@ -1,6 +1,9 @@
 import os
 import sys
 
+# Prevent load_dotenv() inside app.py from starting the persistent Alpaca stream thread during pytest.
+os.environ.setdefault("ENABLE_STREAM", "0")
+
 import numpy as np
 import pandas as pd
 import pytest

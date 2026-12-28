@@ -103,7 +103,7 @@ function ParamEditor({ title, paramList, values, onChange, onSubmit, onCancel, s
       {title && <p className="text-[10px] font-mono text-accent-cyan mb-1.5">{title}</p>}
       {paramList.map(p => (
         <div key={p.key} className="mb-1.5">
-          <label className="text-[9px] text-surface-4 block mb-0.5">{p.label}</label>
+          <label className="text-[9px] text-muted block mb-0.5">{p.label}</label>
           {p.type === "choice" ? (
             <select
               value={values[p.key] ?? ""}
@@ -139,7 +139,7 @@ function ParamEditor({ title, paramList, values, onChange, onSubmit, onCancel, s
         </button>
         <button
           onClick={onCancel}
-          className="flex-1 bg-surface-3 text-surface-4 text-[10px] font-mono py-0.5 rounded hover:text-white"
+          className="flex-1 bg-surface-3 text-muted text-[10px] font-mono py-0.5 rounded hover:text-white"
         >
           Cancel
         </button>
@@ -156,13 +156,13 @@ function Section({ label, count, isOpen, onToggle, action, children }) {
       <div className="flex items-center justify-between px-2 py-2 hover:bg-surface-2 transition-colors group">
         <button onClick={onToggle} className="flex-1 flex items-center gap-1.5 text-left min-w-0">
           <span
-            className={`text-[8px] text-surface-4 transition-transform duration-150 inline-block leading-none ${
+            className={`text-[8px] text-muted transition-transform duration-150 inline-block leading-none ${
               isOpen ? "rotate-90" : ""
             }`}
           >
             ▸
           </span>
-          <span className="text-[10px] font-mono uppercase tracking-widest text-surface-4 group-hover:text-white transition-colors truncate">
+          <span className="text-[10px] font-mono uppercase tracking-widest text-muted group-hover:text-white transition-colors truncate">
             {label}
           </span>
         </button>
@@ -323,7 +323,7 @@ export default function IndicatorPanel({
               <button
                 onClick={onResetWatchlist}
                 title="Reset watchlist to defaults"
-                className="text-[9px] font-mono text-surface-4 hover:text-accent-cyan px-1"
+                className="text-[9px] font-mono text-muted hover:text-accent-cyan px-1"
               >
                 ↺
               </button>
@@ -335,7 +335,7 @@ export default function IndicatorPanel({
                   setAddingSymbol(v => !v);
                 }}
                 title="Add ticker to watchlist"
-                className="text-[11px] font-mono text-surface-4 hover:text-accent-cyan px-1 leading-none"
+                className="text-[11px] font-mono text-muted hover:text-accent-cyan px-1 leading-none"
               >
                 +
               </button>
@@ -373,7 +373,7 @@ export default function IndicatorPanel({
               className={`group/wl flex items-center justify-between gap-1 px-3 py-1.5 transition-colors ${
                 symbol === ticker
                   ? "text-accent-cyan bg-surface-2"
-                  : "text-surface-4 hover:bg-surface-2 hover:text-white"
+                  : "text-muted hover:bg-surface-2 hover:text-white"
               }`}
             >
               <button
@@ -397,7 +397,7 @@ export default function IndicatorPanel({
                 <button
                   onClick={() => onRemoveSymbol(ticker)}
                   title={`Remove ${ticker}`}
-                  className="text-[9px] text-surface-4 hover:text-accent-red opacity-0 group-hover/wl:opacity-100 transition-opacity shrink-0"
+                  className="text-[9px] text-muted hover:text-accent-red opacity-0 group-hover/wl:opacity-100 transition-opacity shrink-0"
                 >
                   ✕
                 </button>
@@ -415,7 +415,7 @@ export default function IndicatorPanel({
         onToggle={() => toggle("active")}
       >
         {active.length === 0 ? (
-          <p className="text-[10px] text-surface-4 px-4 py-2">Nothing loaded</p>
+          <p className="text-[10px] text-muted px-4 py-2">Nothing loaded</p>
         ) : (
           active.map((ind, i) => {
             const meta = ind.fn === "sig" ? { label: SIGNAL_LABEL, params: [] } : available.find(a => a.fn === ind.fn);
@@ -433,12 +433,12 @@ export default function IndicatorPanel({
                     }`}
                   >
                     {meta?.label || ind.fn.toUpperCase()}
-                    {suffix && <span className="text-surface-4">{suffix}</span>}
+                    {suffix && <span className="text-muted">{suffix}</span>}
                   </button>
                   <button
                     onClick={() => handleRemoveAt(i)}
                     title="Remove"
-                    className="text-[10px] text-surface-4 hover:text-accent-red opacity-0 group-hover/row:opacity-100 transition-opacity ml-1"
+                    className="text-[10px] text-muted hover:text-accent-red opacity-0 group-hover/row:opacity-100 transition-opacity ml-1"
                   >
                     ✕
                   </button>
@@ -468,7 +468,7 @@ export default function IndicatorPanel({
       >
         <div className="flex flex-col gap-1 px-2 py-1">
           {combos.length === 0 && (
-            <p className="text-[10px] text-surface-4 px-2 py-1">No combos loaded</p>
+            <p className="text-[10px] text-muted px-2 py-1">No combos loaded</p>
           )}
           {combos.map(combo => {
             const comboOn = isComboActive(combo);
@@ -484,14 +484,14 @@ export default function IndicatorPanel({
                     <p className={`text-[11px] font-mono truncate ${comboOn ? "text-accent-cyan" : "text-white"}`}>
                       {combo.label}
                     </p>
-                    <p className="text-[10px] text-surface-4 mt-0.5">{combo.desc}</p>
-                    <p className="text-[9px] text-surface-4 mt-0.5 opacity-70">{combo.tf}</p>
+                    <p className="text-[10px] text-muted mt-0.5">{combo.desc}</p>
+                    <p className="text-[9px] text-muted mt-0.5 opacity-70">{combo.tf}</p>
                     <div className="flex flex-wrap gap-1 mt-1.5">
                       {combo.indicators.map((ind, i) => (
                         <span
                           key={i}
                           className={`text-[9px] font-mono px-1 py-0.5 bg-surface-3 rounded ${
-                            ind.fn === "sig" ? "text-accent-green" : "text-surface-4"
+                            ind.fn === "sig" ? "text-accent-green" : "text-muted"
                           }`}
                         >
                           {pillText(ind)}
@@ -534,7 +534,7 @@ export default function IndicatorPanel({
               return (
                 <div key={ind.fn}>
                   <div className="flex items-center justify-between px-4 py-1.5 group/item hover:bg-surface-2 transition-colors">
-                    <span className={`text-[11px] font-mono ${on ? "text-accent-cyan" : "text-surface-4"}`}>
+                    <span className={`text-[11px] font-mono ${on ? "text-accent-cyan" : "text-muted"}`}>
                       {ind.label}
                     </span>
                     <button
@@ -542,8 +542,8 @@ export default function IndicatorPanel({
                       title={canRemove ? "Remove" : on ? "Add another" : "Add"}
                       className={`text-[10px] font-mono transition-colors ${
                         canRemove
-                          ? "text-surface-4 hover:text-accent-red opacity-0 group-hover/item:opacity-100"
-                          : "text-surface-4 hover:text-accent-cyan"
+                          ? "text-muted hover:text-accent-red opacity-0 group-hover/item:opacity-100"
+                          : "text-muted hover:text-accent-cyan"
                       }`}
                     >
                       {canRemove ? "✕" : "+"}

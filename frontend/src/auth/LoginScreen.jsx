@@ -30,9 +30,9 @@ export default function LoginScreen() {
       <div className="w-full max-w-sm bg-surface-1 border border-surface-3 rounded-lg p-6 shadow-xl">
         <div className="flex items-center gap-2 mb-1">
           <span className="text-accent-cyan text-lg font-bold tracking-tighter">⬡ TRADEVIEW</span>
-          <span className="text-[10px] text-surface-4 uppercase tracking-widest">Personal</span>
+          <span className="text-[10px] text-muted uppercase tracking-widest">Personal</span>
         </div>
-        <p className="text-[11px] text-surface-4 mb-6">Sign in to open the dashboard.</p>
+        <p className="text-[11px] text-muted mb-6">Sign in to open the dashboard.</p>
 
         {error && (
           <p className="text-[11px] text-accent-red bg-accent-red/10 border border-accent-red/30 rounded px-3 py-2 mb-4">
@@ -49,7 +49,7 @@ export default function LoginScreen() {
           Sign in with GitHub
         </a>
 
-        <p className="text-[10px] text-surface-4 mt-4 leading-relaxed">
+        <p className="text-[10px] text-muted mt-4 leading-relaxed">
           Access is limited to allow-listed GitHub accounts. Your session lasts up to 7 days.
         </p>
       </div>

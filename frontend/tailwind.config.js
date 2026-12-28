@@ -15,6 +15,7 @@ export default {
           3: "#21262d",
           4: "#30363d",
         },
+        muted: "#8b949e",
         accent: {
           cyan:   "#38bdf8",
           green:  "#22c55e",

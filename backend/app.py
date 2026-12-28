@@ -457,11 +457,18 @@ def list_indicators():
 
 
 _RL_SYMBOL_RE = re.compile(r"^[A-Z0-9.\-]{1,12}$")
+_EXP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_\-]{0,63}$")
+_DEFAULT_RANKINGS_FILES = [
+    "rankings_latest.json",
+    "rankings_hyperliquid_carry_live.json",
+    "rankings_crypto_carry_v3.json",
+    "rankings_crypto_carry_v2.json",
+]
 
 RL_CACHE_TTL_HIT = 300.0
 RL_CACHE_TTL_MISS = 60.0
 RL_CACHE_MAX = 64
-# (symbol, env_override) -> (expires_at, file_path | None, mtime | None, payload | None)
+# (cache_id, env_override) -> (expires_at, file_path | None, mtime | None, payload | None)
 _rl_cache: dict[tuple[str, str], tuple[float, str | None, float | None, dict | None]] = {}
 _rl_cache_lock = threading.Lock()
 
@@ -476,14 +483,21 @@ def _rl_cache_put(cache_key: tuple[str, str], entry: tuple, now: float) -> None:
         _rl_cache[cache_key] = entry
 
 
-@app.route("/api/signals/<symbol>")
-def get_rl_signals(symbol: str):
-    clean = symbol.upper()
-    if not _RL_SYMBOL_RE.match(clean):
-        return jsonify({"error": f"Invalid symbol: {symbol}"}), 400
+def _signal_candidate_dirs(env_override: str | None) -> list[str]:
+    """Candidate export directories: explicit env override only, else known sibling repos."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if env_override:
+        return [os.path.normpath(env_override if os.path.isabs(env_override) else os.path.join(root, env_override))]
+    candidates = [
+        os.path.join(root, "../../agentic-dev/reinforcement-learning-stocks/data/dashboard_signals"),
+        os.path.join(root, "../../agentic-development/reinforcement-learning-stocks/data/dashboard_signals"),
+    ]
+    return [os.path.normpath(d) for d in candidates]
 
+
+def _read_cached_signal_json(cache_id: str, filenames: list[str], not_found_msg: str):
     env_override = os.getenv("RL_SIGNALS_DIR")
-    cache_key = (clean, env_override or "")
+    cache_key = (cache_id, env_override or "")
     now = time.monotonic()
 
     with _rl_cache_lock:
@@ -491,46 +505,68 @@ def get_rl_signals(symbol: str):
     if cached and cached[0] > now:
         _, cached_path, cached_mtime, cached_payload = cached
         if cached_path is None:
-            return jsonify({"error": f"Signals not found for {clean}"}), 404
+            return jsonify({"error": not_found_msg}), 404
         try:
             if os.stat(cached_path).st_mtime == cached_mtime:
                 return jsonify(cached_payload)
         except OSError:
             pass  # File vanished or moved; fall through to re-probe.
 
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-    # Candidate directories in priority order: env override, then both known
-    # relative-sibling paths (macOS agentic-dev and Windows agentic-development)
-    candidates = []
-    if env_override:
-        candidates.append(env_override if os.path.isabs(env_override) else os.path.join(root, env_override))
-    candidates += [
-        os.path.join(root, "../../agentic-dev/reinforcement-learning-stocks/data/dashboard_signals"),
-        os.path.join(root, "../../agentic-development/reinforcement-learning-stocks/data/dashboard_signals"),
-    ]
-
+    dirs = _signal_candidate_dirs(env_override)
     file_path = None
-    for d in candidates:
-        p = os.path.normpath(os.path.join(d, f"{clean.lower()}_signals.json"))
-        if os.path.exists(p):
-            file_path = p
+    for d in dirs:
+        for fname in filenames:
+            p = os.path.normpath(os.path.join(d, fname))
+            if os.path.exists(p):
+                file_path = p
+                break
+        if file_path is not None:
             break
 
     if file_path is None:
-        checked = [os.path.normpath(os.path.join(d, f"{clean.lower()}_signals.json")) for d in candidates]
-        log.debug("RL signals not found for %s; checked=%s", clean, checked)
+        log.debug("RL export not found for %s; checked dirs=%s files=%s", cache_id, dirs, filenames)
         _rl_cache_put(cache_key, (now + RL_CACHE_TTL_MISS, None, None, None), now)
-        return jsonify({"error": f"Signals not found for {clean}"}), 404
+        return jsonify({"error": not_found_msg}), 404
 
     try:
         mtime = os.stat(file_path).st_mtime
-        with open(file_path, "r") as f:
+        with open(file_path, "r", encoding="utf-8") as f:
             payload = _json.load(f)
         _rl_cache_put(cache_key, (now + RL_CACHE_TTL_HIT, file_path, mtime, payload), now)
         return jsonify(payload)
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/signals/<symbol>")
+def get_rl_signals(symbol: str):
+    clean = symbol.upper()
+    if not _RL_SYMBOL_RE.match(clean):
+        return jsonify({"error": f"Invalid symbol: {symbol}"}), 400
+    return _read_cached_signal_json(
+        f"sig:{clean}",
+        [f"{clean.lower()}_signals.json"],
+        f"Signals not found for {clean}",
+    )
+
+
+@app.route("/api/rankings")
+def get_rankings():
+    raw_exp = request.args.get("exp_id", "").strip()
+    if raw_exp:
+        exp_id = raw_exp.lower()
+        if not _EXP_ID_RE.match(exp_id):
+            return jsonify({"error": f"Invalid exp_id: {raw_exp}"}), 400
+        return _read_cached_signal_json(
+            f"rank:{exp_id}",
+            [f"rankings_{exp_id}.json"],
+            f"Rankings not found for {exp_id}",
+        )
+    return _read_cached_signal_json(
+        "rank:__latest__",
+        _DEFAULT_RANKINGS_FILES,
+        "Rankings not found",
+    )
 
 
 # ── SocketIO events ───────────────────────────────────────────────────────────

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { useChartData }  from "./hooks/useChartData";
 import { useWebSocket }  from "./hooks/useWebSocket";
 import { useRLSignals }  from "./hooks/useRLSignals";
+import { useRankings }   from "./hooks/useRankings";
 import { useQuotes }     from "./hooks/useQuotes";
 import TradingChart      from "./components/TradingChart";
 import SymbolSearch      from "./components/SymbolSearch";
@@ -273,16 +274,26 @@ export default function App() {
     [allPresets, market],
   );
 
-  const handleMarketChange = (m) => {
-    setSymbol(markets[m]?.default ?? DEFAULT_MARKETS[m].default);
-    const saved = readSavedIndicators(m);
-    if (saved) {
-      setIndicators(saved);
-      return;
+  const handleSelectSymbol = (nextSym) => {
+    if (!nextSym) return;
+    const nextMarket = marketOf(nextSym);
+    if (nextMarket !== market) {
+      const saved = readSavedIndicators(nextMarket);
+      if (saved) {
+        setIndicators(saved);
+      } else {
+        const current = allPresets.find(p => sameSet(p.indicators, indicators));
+        const full = allPresets.find(p => p.name === "full");
+        if (current?.markets && !current.markets.includes(nextMarket) && full) {
+          setIndicators(full.indicators);
+        }
+      }
     }
-    const current = allPresets.find(p => sameSet(p.indicators, indicators));
-    const full = allPresets.find(p => p.name === "full");
-    if (current?.markets && !current.markets.includes(m) && full) setIndicators(full.indicators);
+    setSymbol(nextSym);
+  };
+
+  const handleMarketChange = (m) => {
+    handleSelectSymbol(markets[m]?.default ?? DEFAULT_MARKETS[m].default);
   };
 
   const activePreset = useMemo(
@@ -302,6 +313,7 @@ export default function App() {
   };
 
   const rl = useRLSignals(symbol);
+  const rankings = useRankings();
   const rlSignals = useMemo(
     () => (rlEnabled && rl.data?.signals) || NO_SIGNALS,
     [rlEnabled, rl.data],
@@ -339,18 +351,18 @@ export default function App() {
       <header className="flex items-center gap-3 px-3 py-2 bg-surface-1 border-b border-surface-2 shrink-0">
         <div className="flex items-center gap-2 mr-2">
           <span className="text-accent-cyan text-base font-bold tracking-tighter">⬡ TRADEVIEW</span>
-          <span className="text-[10px] text-surface-4 uppercase tracking-widest hidden sm:block">Personal</span>
+          <span className="text-[10px] text-muted uppercase tracking-widest hidden sm:block">Personal</span>
         </div>
 
         <div className="h-4 w-px bg-surface-3" />
 
         <MarketToggle market={market} markets={markets} onChange={handleMarketChange} />
-        <SymbolSearch ref={searchRef} value={symbol} onChange={setSymbol} popular={watchlist} />
+        <SymbolSearch ref={searchRef} value={symbol} onChange={handleSelectSymbol} popular={watchlist} />
 
         <div className="ml-auto flex items-center gap-2">
           <button
             onClick={() => setSidebarOpen(o => !o)}
-            className="text-[11px] font-mono text-surface-4 hover:text-accent-cyan px-2 py-1 rounded hover:bg-surface-2 transition-colors"
+            className="text-[11px] font-mono text-muted hover:text-accent-cyan px-2 py-1 rounded hover:bg-surface-2 transition-colors"
           >
             {sidebarOpen ? "« Hide" : "Panel »"}
           </button>
@@ -361,11 +373,11 @@ export default function App() {
             {user?.avatar_url && (
               <img src={user.avatar_url} alt="" className="w-5 h-5 rounded-full border border-surface-3" />
             )}
-            <span className="text-[11px] font-mono text-surface-4 hidden sm:block">{user?.login}</span>
+            <span className="text-[11px] font-mono text-muted hidden sm:block">{user?.login}</span>
             {!user?.auth_disabled && (
               <button
                 onClick={logout}
-                className="text-[11px] font-mono text-surface-4 hover:text-accent-red px-2 py-1 rounded hover:bg-surface-2 transition-colors"
+                className="text-[11px] font-mono text-muted hover:text-accent-red px-2 py-1 rounded hover:bg-surface-2 transition-colors"
               >
                 Sign out
               </button>
@@ -410,13 +422,13 @@ export default function App() {
             <div className="absolute inset-0 flex items-center justify-center z-10 bg-surface-0/80">
               <div className="flex flex-col items-center gap-3">
                 <div className="w-5 h-5 border-2 border-accent-cyan border-t-transparent rounded-full animate-spin" />
-                <span className="text-[11px] font-mono text-surface-4">Fetching {symbol}…</span>
+                <span className="text-[11px] font-mono text-muted">Fetching {symbol}…</span>
               </div>
             </div>
           )}
 
           {loading && data && (
-            <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-1/90 border border-surface-3 text-[10px] font-mono text-surface-4 pointer-events-none">
+            <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-1/90 border border-surface-3 text-[10px] font-mono text-muted pointer-events-none">
               <span className="w-2.5 h-2.5 border border-accent-cyan border-t-transparent rounded-full animate-spin" />
               <span>Updating…</span>
             </div>
@@ -494,7 +506,7 @@ export default function App() {
                 symbol={symbol}
                 watchlist={watchlist}
                 quotes={quotes}
-                onSymbolChange={setSymbol}
+                onSymbolChange={handleSelectSymbol}
                 indicatorSchemas={indicatorSchemas}
                 isCustomWatchlist={isCustomWatchlist}
                 onAddSymbol={handleAddSymbol}
@@ -505,6 +517,14 @@ export default function App() {
 
             <RLAgentMetrics
               metrics={rl.data}
+              rankings={rankings.data}
+              activeSymbol={symbol}
+              onSelectSymbol={handleSelectSymbol}
+              rlEnabled={rlEnabled}
+              onEnableRl={() => {
+                setRlEnabled(true);
+                if (timeframe !== "1Day") setTimeframe("1Day");
+              }}
               isCollapsed={rlMetricsCollapsed}
               onToggleCollapse={() => setRlMetricsCollapsed(!rlMetricsCollapsed)}
             />
@@ -514,15 +534,15 @@ export default function App() {
 
       {/* ── Bottom ticker ── */}
       <footer className="h-6 bg-surface-1 border-t border-surface-2 overflow-hidden flex items-center shrink-0">
-        <div className="ticker-tape flex items-center gap-8 text-[10px] font-mono text-surface-4 whitespace-nowrap">
+        <div className="ticker-tape flex items-center gap-8 text-[10px] font-mono text-muted whitespace-nowrap">
           {["", "_2"].flatMap(suffix =>
             watchlist.map(sym => {
               const q = quotes[sym];
-              const pctColor = q ? (q.changePct >= 0 ? "text-accent-green" : "text-accent-red") : "text-surface-4";
+              const pctColor = q ? (q.changePct >= 0 ? "text-accent-green" : "text-accent-red") : "text-muted";
               return (
                 <button
                   key={`${sym}${suffix}`}
-                  onClick={() => setSymbol(sym)}
+                  onClick={() => handleSelectSymbol(sym)}
                   className="hover:text-accent-cyan transition-colors flex items-center gap-1.5"
                 >
                   <span className="text-white/90">{sym}</span>

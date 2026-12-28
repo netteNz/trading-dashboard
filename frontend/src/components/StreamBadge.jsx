@@ -30,7 +30,7 @@ export default function StreamBadge({ status, market = "stocks" }) {
   if (status === "starting" && !marketOpen) {
     return (
       <span
-        className="flex items-center gap-1 text-[10px] font-mono text-[#8b949e]"
+        className="flex items-center gap-1 text-[10px] font-mono text-muted"
         title="Alpaca stream connected — market closed"
       >
         <span className="w-1.5 h-1.5 rounded-full border border-[#8b949e] inline-block" />
@@ -50,7 +50,7 @@ export default function StreamBadge({ status, market = "stocks" }) {
     );
   }
   return (
-    <span className="text-[10px] font-mono text-surface-4" title={`Alpaca stream: ${status ?? "not connected"}`}>
+    <span className="text-[10px] font-mono text-muted" title={`Alpaca stream: ${status ?? "not connected"}`}>
       DELAYED
     </span>
   );
